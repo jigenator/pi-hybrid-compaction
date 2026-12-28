@@ -7,7 +7,7 @@ the memory is a ledger of short items: goals, constraints, decisions, facts, evi
 (very long ones are shortened). A model only proposes changes. Code applies them, checks them, and carries everything else
 forward unchanged. A second model, [Jev](https://typesafe.ai), judges what is worth keeping and whether a rule really came from you.
 
-**Status: early.** It has been tested on replays of three long sessions and is in a supervised trial. Use it where you can see its messages.
+**Status: early.** It has been tested on replays of three long sessions, and its author has only just started using it day to day. Use it where you can see its messages.
 
 ## Install
 
@@ -73,6 +73,56 @@ Read these with care:
 - The settings were tuned on these sessions; there is no unseen test.
 - Pi's side is the summary the original session wrote, sometimes with a different model. Its times come from the session log and may include waiting.
 - The hybrid record was larger than Pi's summary at 34 of 46 points.
+
+The context shrank by about 75% per compaction in sessions A, B and C, against 77% for Pi. The hybrid figure is an estimate from the size of its record.
+
+**Switching on midway** starts from Pi's last summary: whatever Pi had already dropped stays lost, and out-of-date entries can carry over.
+New sessions avoid this.
+
+### Which model writes the record
+
+Six models replayed the same sessions, all at medium reasoning. Each cell lists sessions A / B / C. Facts were judged again for this table,
+so Pi's score for session B is 65% here and 63% above.
+
+| Model | Facts kept, % | Names and paths kept, % | Median seconds | Rules kept in B | Old to-dos in B |
+|---|---|---|---|---|---|
+| Claude Fable 5.2 | 100 / 98 / 99 | 85 / 87 / 87 | 102 / 77 / 76 | 29 | 0 |
+| GPT-6.3 Astra | 98 / 98 / 100 | 86 / 91 / 87 | 129 / 79 / 92 | 21 | 0 |
+| Claude Opus 5.6 | 99 / 96 / 98 | 85 / 86 / 87 | 71 / 70 / 50 | 26 | 3 |
+| Claude Sonnet 5.6 | 99 / 94 / 98 | 85 / 86 / 86 | 63 / 48 / 44 | 20 | 1 |
+| GPT-6.2 Sol | 100 / 100 / 99 | 86 / 87 / 88 | 157 / 93 / 105 | 5 | 1 |
+| Claude Sonnet 5.5 | 100 / 100 / 98 | 85 / 84 / 85 | 36 / 23 / 25 | 4 | 13 |
+| Pi's own summary | 88 / 65 / 91 | 72 / 64 / 75 | 315 / 251 / 349 | – | – |
+
+Every model beat Pi, and the scores barely separate them, partly because a check adds back reported facts that a model left out.
+The last two columns show some of what that hides, after 18 compactions in session B: how many of the user's standing rules were still recorded as
+rules, and how many to-dos had gone untouched for more than two compactions. These are counts, not scores.
+
+- **Suggested, all at medium:** Claude Fable 5.2 or GPT-6.3 Astra for the best records, Claude Opus 5.6 for a faster one of similar quality.
+- **Claude Sonnet 5.5** is the fastest and scores well on facts, but kept few rules and left the most old to-dos.
+- **Reasoning level** changed the time far more than the scores: on session A, every model and level kept 98–100% of facts and 84–88% of names.
+  Low and high were tested on that session only.
+
+| Session A, median seconds | Low | Medium | High |
+|---|---|---|---|
+| Claude Fable 5.2 | 89 | 102 | 149 |
+| GPT-6.3 Astra | 121 | 129 | 150 |
+| Claude Opus 5.6 | 63 | 71 | 88 |
+| Claude Sonnet 5.6 | 53 | 63 | 89 |
+| GPT-6.2 Sol | 145 | 157 | 168 |
+| Claude Sonnet 5.5 | 30 | 36 | 96 |
+
+These are single runs too, so a gap of a few points may be chance. Several replays ran at once, so times are approximate.
+
+### If you set a fixed model
+
+Its context window can be smaller than your session's, because it gets a shortened transcript: sessions compacted at about 400k tokens
+needed up to about 125k. Much larger sessions may not fit, and compaction then fails with an error. To make a 1M-token model compact at 400k,
+set this in `~/.pi/agent/settings.json`, once for each model you use:
+
+```json
+{ "compaction": { "modelOverrides": { "provider/id": { "reserveTokens": 600000 } } } }
+```
 
 ## Limits
 
