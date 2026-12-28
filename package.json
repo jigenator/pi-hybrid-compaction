@@ -1,0 +1,51 @@
+{
+	"name": "pi-hybrid-compaction",
+	"version": "0.1.0",
+	"description": "Compaction for Pi that keeps a structured record: goals, rules, decisions and facts that code carries forward, instead of a summary rewritten each time",
+	"type": "module",
+	"repository": {
+		"type": "git",
+		"url": "git+https://github.com/jigenator/pi-hybrid-compaction.git"
+	},
+	"keywords": [
+		"pi-package",
+		"pi-extension",
+		"compaction",
+		"context",
+		"memory"
+	],
+	"files": [
+		"src",
+		"README.md",
+		"CHANGELOG.md"
+	],
+	"pi": {
+		"extensions": [
+			"./src/extension.ts"
+		]
+	},
+	"scripts": {
+		"test": "bun test && NODE_PATH=$HOME/.bun/install/global/node_modules bun test/extension.drill.ts",
+		"typecheck": "bunx -p typescript@5.9 tsc -p tsconfig.json",
+		"check:live": "node test/live-load.mjs",
+		"replay": "NODE_PATH=$HOME/.bun/install/global/node_modules:$HOME/.pi/agent/npm/node_modules bun replay/replay.ts"
+	},
+	"dependencies": {
+		"pi-typesafe": "0.19.0"
+	},
+	"peerDependencies": {
+		"@earendil-works/pi-ai": "*",
+		"@earendil-works/pi-coding-agent": "*"
+	},
+	"peerDependenciesMeta": {
+		"@earendil-works/pi-ai": {
+			"optional": true
+		},
+		"@earendil-works/pi-coding-agent": {
+			"optional": true
+		}
+	},
+	"engines": {
+		"node": ">=22.19.0"
+	}
+}

@@ -1,0 +1,21 @@
+{
+	// Pi provides its own packages to an extension, so they are not in node_modules here. The paths below reach the
+	// global install this machine's Pi runs from, the same one the "test" script names. test/pipeline.test.ts is left
+	// out: it needs Bun's test types, which are not installed.
+	"compilerOptions": {
+		"target": "ES2023",
+		"lib": ["ES2023", "DOM"],
+		"module": "ESNext",
+		"moduleResolution": "bundler",
+		"allowImportingTsExtensions": true,
+		"noEmit": true,
+		"strict": true,
+		"skipLibCheck": true,
+		"typeRoots": ["../../.bun/install/global/node_modules/@types"],
+		"types": ["node"],
+		"paths": {
+			"@earendil-works/*": ["../../.bun/install/global/node_modules/@earendil-works/*"]
+		}
+	},
+	"include": ["src/*.ts", "test/extension.drill.ts", "replay/*.ts"]
+}

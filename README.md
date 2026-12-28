@@ -1,0 +1,96 @@
+# pi-hybrid-compaction
+
+An experimental [Pi](https://pi.dev) extension that replaces Pi's compaction with a structured record.
+
+Pi's own compaction asks a model to rewrite the whole summary each time, so details can fade a little with every pass. Here
+the memory is a ledger of short items: goals, constraints, decisions, facts, evidence, and your own messages quoted
+(very long ones are shortened). A model only proposes changes. Code applies them, checks them, and carries everything else
+forward unchanged. A second model, [Jev](https://typesafe.ai), judges what is worth keeping and whether a rule really came from you.
+
+**Status: early.** It has been tested on replays of three long sessions and is in a supervised trial. Use it where you can see its messages.
+
+## Install
+
+```bash
+pi install git:github.com/jigenator/pi-hybrid-compaction
+```
+
+You also need:
+
+1. **A Jev key.** Install `npm:pi-typesafe` and run `/typesafe login`, or set `TYPESAFE_API_KEY`. Jev usage is billed to your account.
+2. **[gitleaks](https://github.com/gitleaks/gitleaks) on your `PATH`** (tested with 8.30.1). Optional but recommended: it finds API keys to blank
+   before anything goes to Jev. Without it only the built-in patterns are used, and each compaction says so.
+
+Then turn it on, for one project in `.pi/settings.json` or everywhere in `~/.pi/agent/settings.json`, and run `/reload`:
+
+```json
+{ "hybridCompaction": { "enabled": true } }
+```
+
+It does nothing until then. If other packages also handle compaction, keep this one after them in the `packages` list.
+
+| Setting | Default | |
+|---|---|---|
+| `enabled` | `false` | Turns it on |
+| `model` | the session's model | `"provider/id"` of the model that writes the record |
+| `reasoning` | `"medium"` | Its reasoning level |
+
+## Use
+
+`/compact` and automatic compaction work as before, and each one ends with a line saying what was kept.
+
+- `/hybrid-compaction` shows its state.
+- `/hybrid-compaction native` compacts once with Pi's own summarizer.
+
+If a compaction fails, it says why and changes nothing. It never quietly falls back to Pi's summary. After three failures in a row, automatic
+compaction pauses until you act, with one new try every 30 minutes. In print and JSON mode Pi compacts as usual.
+
+**To stop using it:** run `/hybrid-compaction native` in each session it has compacted, then set `enabled` to `false` or remove the package.
+
+## What is sent where
+
+- **Jev's host** (`api.typesafe.ai` by default) gets excerpts of the session. Known key formats, labelled passwords and e-mail addresses are blanked first.
+- **The model that writes the record** gets a shortened transcript with nothing blanked, as with Pi's own compaction.
+- **gitleaks** runs on your machine.
+
+Blanking works by pattern and will miss some secrets. Known gaps: `curl -u name@host.com:password`, some values with escaped quotes, and
+passwords with nothing nearby that marks them as one. Don't use this on sessions where that is unacceptable.
+
+## Results
+
+Three real sessions were replayed at every point where Pi had compacted, 46 compactions in all. One run each.
+
+| | Facts kept (hybrid / Pi) | Names and paths kept (hybrid / Pi) | Median time (hybrid / Pi) |
+|---|---|---|---|
+| Session A | 98% / 88% | 86% / 72% | 129 s / 315 s |
+| Session B | 96% / 63% | 86% / 64% | 70 s / 251 s |
+| Session B, switched on midway | 76% / 62% | 79% / 53% | 70 s / 422 s |
+| Session C | 100% / 91% | 87% / 75% | 92 s / 349 s |
+
+Read these with care:
+
+- Facts are judged by Jev, which the extension also uses to decide what to keep. Names are found by the same code that builds its path list.
+- The settings were tuned on these sessions; there is no unseen test.
+- Pi's side is the summary the original session wrote, sometimes with a different model. Its times come from the session log and may include waiting.
+- The hybrid record was larger than Pi's summary at 34 of 46 points.
+
+## Limits
+
+- Developed on Pi 1.12.0 and Linux.
+- A very short compaction can be declined as "too little to compact" when the record is nearly full.
+- Hybrid compaction stands aside for models whose bridge only passes on the start of a record, such as Antigravity's.
+- A password that looks like a file name can end up in the record's list of paths.
+
+## Development
+
+```bash
+bun install
+bun test test/pipeline.test.ts        # unit tests
+bun run typecheck
+bun run test                          # also drives a real Pi session with a scripted model
+bun run check:live                    # loads it in Pi and calls the real Jev
+bun run replay <session.jsonl> --models provider/id
+```
+
+The type check and the last three expect Pi installed globally with Bun, and `tsconfig.json` expects the checkout two directories below your home.
+Replays send session content to Jev and to the models you name; their output stays in `replay/out*/`, which git ignores.
