@@ -94,3 +94,7 @@ bun run replay <session.jsonl> --models provider/id
 
 The type check and the last three expect Pi installed globally with Bun, and `tsconfig.json` expects the checkout two directories below your home.
 Replays send session content to Jev and to the models you name; their output stays in `replay/out*/`, which git ignores.
+
+## License
+
+MIT

@@ -3,6 +3,7 @@
 	"version": "0.1.0",
 	"description": "Compaction for Pi that keeps a structured record: goals, rules, decisions and facts that code carries forward, instead of a summary rewritten each time",
 	"type": "module",
+	"license": "MIT",
 	"repository": {
 		"type": "git",
 		"url": "git+https://github.com/jigenator/pi-hybrid-compaction.git"
@@ -17,7 +18,8 @@
 	"files": [
 		"src",
 		"README.md",
-		"CHANGELOG.md"
+		"CHANGELOG.md",
+		"LICENSE"
 	],
 	"pi": {
 		"extensions": [
