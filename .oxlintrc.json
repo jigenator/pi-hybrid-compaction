@@ -28,7 +28,7 @@
 		"anti-slop/no-object-parameters": "error",
 		"anti-slop/no-reflect-apply": "error",
 		"anti-slop/no-reflect-get": "error",
-		"anti-slop/no-runtime-typeof": "error",
+		"anti-slop/no-runtime-typeof": ["error", { "allowInTypeGuards": true }],
 		"anti-slop/no-shape-in-symbol-names": "error",
 		"anti-slop/no-unknown-parameters": "error",
 		"anti-slop/no-unknown-returns": "error",
@@ -42,27 +42,5 @@
 
 		// The original promise is awaited later; guard against early rejection during triage.
 		"landmines/no-silent-catch": ["error", { "allow": { "src/pipeline.ts": 1 } }]
-	},
-	"overrides": [
-		{
-			// Narrow session JSON, tool data, settings and scanner inputs before use.
-			"files": ["src/extension.ts", "src/gitleaks.ts", "src/ledger.ts", "src/span.ts", "replay/points.ts"],
-			"rules": { "anti-slop/no-runtime-typeof": "off" }
-		},
-		{
-			// Validators and fixtures accept malformed inputs on purpose.
-			"files": ["src/extension.ts", "src/gitleaks.ts", "src/ledger.ts", "src/span.ts", "test/extension.drill.ts", "src/pipeline.test.ts"],
-			"rules": { "anti-slop/no-unknown-parameters": "off" }
-		},
-		{
-			// Tool arguments, judge state and Pi settings are open dictionaries.
-			"files": ["src/extension.ts", "src/pipeline.ts", "src/span.ts", "test/extension.drill.ts"],
-			"rules": { "anti-slop/no-unsafe-dictionary-type": "off" }
-		},
-		{
-			// Recursive redaction traverses arbitrary values without validating their type.
-			"files": ["src/extension.ts"],
-			"rules": { "anti-slop/no-unknown-returns": "off" }
-		}
-	]
+	}
 }

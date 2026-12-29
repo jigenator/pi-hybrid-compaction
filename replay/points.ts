@@ -1,3 +1,4 @@
+import { isText } from "../src/guards.ts";
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { buildSessionProjection } from "@earendil-works/pi-coding-agent";
@@ -45,7 +46,7 @@ export function loadPoints(file: string) {
 	const textOf = (e: any, withResults: boolean): string => {
 		const m = e.type === "message" ? e.message : e.type === "custom_message" ? { role: "custom", content: e.content } : undefined;
 		if (!m || m.role === "system" || (m.role === "toolResult" && !withResults)) return "";
-		if (typeof m.content === "string") return m.content;
+		if (isText(m.content)) return m.content;
 		return (m.content ?? []).map((b: any) => (b.type === "text" ? b.text : b.type === "toolCall" ? JSON.stringify(b.arguments) : "")).join("\n");
 	};
 
@@ -57,7 +58,7 @@ export function loadPoints(file: string) {
 		const prev = projected.findIndex((p) => p.sourceEntry.type === "compaction" && p.messages.length > 0);
 		const end = c.firstKeptEntryId === c.id ? projected.length : projected.findIndex((p) => p.sourceEntry.id === c.firstKeptEntryId);
 		if (end < 0) throw new Error(`point ${n + 1}: kept boundary ${c.firstKeptEntryId} is not in the projection`);
-		const span = projected.slice(prev + 1, end).filter((p) => p.messages.length).map((p) => ({ id: p.sourceEntry.id as string, messages: p.messages as any[] }));
+		const span = projected.slice(prev + 1, end).filter((p) => p.messages.length).map((p) => ({ id: p.sourceEntry.id, messages: p.messages }));
 		const spanText = span.map((s) => textOf(byId.get(s.id), true)).join("\n");
 		const tailText = projected.slice(end).map((p) => textOf(p.sourceEntry, true)).join("\n");
 		const nextEnd = compactions[n + 1] ?? path.length;

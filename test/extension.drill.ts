@@ -35,7 +35,7 @@ const reply = (context: any) => {
 	return fauxAssistantMessage(JSON.stringify({ ops: [goal, { op: "add", kind: "done", text: "The check now compares session.token; the suite passes.", src: [ids("a").at(-1)] }] }));
 };
 
-async function make(o: { settings?: Record<string, unknown>; ui?: boolean; client?: any; gitleaks?: string; deadlineMs?: number; waitMs?: number; stoppedRetryMs?: number; provider?: string; seed?: (sm: SessionManager) => void; first?: ExtensionFactory[]; also?: ExtensionFactory[] } = {}) {
+async function make(o: { settings?: { hybridCompaction?: { enabled: boolean | string; model?: string; reasoning?: string }; compaction?: { enabled: boolean; keepRecentTokens: number; reserveTokens: number }; retry?: { enabled: boolean; maxRetries: number; baseDelayMs: number } }; ui?: boolean; client?: any; gitleaks?: string; deadlineMs?: number; waitMs?: number; stoppedRetryMs?: number; provider?: string; seed?: (sm: SessionManager) => void; first?: ExtensionFactory[]; also?: ExtensionFactory[] } = {}) {
 	const agentDir = mkdtempSync(join(tmpdir(), "hc-drill-"));
 	const faux = fauxProvider({ ...(o.provider && { provider: o.provider }), models: [{ id: "faux", reasoning: true, contextWindow: 200_000, maxTokens: 8_000 }, { id: "small", contextWindow: 20_000, maxTokens: 8_000 }, { id: "plain", reasoning: false, contextWindow: 400_000, maxTokens: 8_000 }] });
 	const shown: [string, string][] = [];
@@ -136,7 +136,7 @@ const drills = {
 
 	"a summary Pi wrote is taken over once; a stored ledger that is damaged stops the compaction": async () => {
 		const pis = "## Goal\n- Ship the importer\n\n## Progress\n### Done\n- [x] Parser written in src/parse.ts\n\n<read-files>\nsrc/parse.ts\n</read-files>";
-		const seed = (summary: string, details: unknown, fromHook: boolean) => (sm: SessionManager) => {
+		const seed = (summary: string, details: { ledger?: unknown; hybrid?: unknown; format?: number; readFiles?: string[]; modifiedFiles?: string[] } | undefined, fromHook: boolean) => (sm: SessionManager) => {
 			work(sm, 1, "Please fix the failing step and keep the suite green.");
 			const kept = sm.appendMessage({ role: "user", content: text("And then step 2."), timestamp: Date.now() } as any);
 			sm.appendCompaction(summary, kept, 1000, details, fromHook);
@@ -187,7 +187,7 @@ const drills = {
 
 	"switched off, or with nobody to read an error, Pi compacts as it always has": async () => {
 		for (const o of [{ settings: { hybridCompaction: undefined } }, { settings: { hybridCompaction: { enabled: "yes" } } }, { ui: false }]) {
-			const d = await make(o as any);
+			const d = await make(o);
 			d.faux.setResponses([fauxAssistantMessage("## Goal\nPi's own summary.")]);
 			await d.session.compact();
 			const [c] = d.compactions();
@@ -530,7 +530,7 @@ const drills = {
 		assert.match(d.shown.at(-1)![1], /faux\/faux\.[\s\S]*\nLast: Another extension's compaction took the place/);
 		d.done();
 		for (const o of [{ settings: { hybridCompaction: { enabled: false } } }, { ui: false }]) {
-			const quiet = await make(o as any);
+			const quiet = await make(o);
 			assert.equal(quiet.started.length, 0);
 			quiet.done();
 		}

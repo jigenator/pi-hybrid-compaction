@@ -33,7 +33,7 @@ Give each function one operation, explicit inputs and a clear result. `applyOps`
 ## Types and validation
 
 - Treat session JSON, tool details, model replies and scanner output as untrusted. Narrow `unknown` where read, validate required fields and distinguish missing, null and empty values. `parseOps` verifies the envelope, **not** individual operations. `applyOps` still has to reject invented sources. **Existing checks:** strict typecheck, anti-slop's chained assertion and widening rules, malformed-reply and invented-anchor tests.
-- Use concrete contracts downstream. An assertion is not a validator. Don't replace `unknown` with `any` or remove `typeof` checks to satisfy lint. Open dictionaries for tool arguments and judge state need per-field checks. **Review:** justify casts at the narrowed boundary, especially in [file-specific exceptions](../.oxlintrc.json).
+- Use concrete contracts downstream. An assertion is not a validator. Don't replace `unknown` with `any` or remove `typeof` checks to satisfy lint. Tool arguments and judge state use the SDK's `JsonValue`; check individual fields in type guards. **Review:** justify assertions at the narrowed boundary. `allowInTypeGuards` permits runtime `typeof` there, not in ordinary functions.
 - Preserve omitted properties, item order, IDs and escaping across JSON round trips. A path cannot open a new user line. **Existing tests:** path forgery and saved-ledger drills. **Review:** compare old and new renders against the [format contract](architecture.md#data-and-contracts).
 
 ## Errors and diagnostics

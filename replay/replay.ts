@@ -26,7 +26,7 @@ const seed = flag("seed", "");
 const file = args[0];
 if (!file) throw new Error("usage: bun replay/replay.ts <session.jsonl> [--models a/b,c/d] [--limit n] [--reasoning low]");
 
-const code = createHash("sha256").update(["gitleaks.ts", "judge.ts", "ledger.ts", "pipeline.ts", "span.ts", "extension.ts"].map((f) => readFileSync(join("src", f), "utf8")).join("\0")).digest("hex").slice(0, 12);
+const code = createHash("sha256").update(["gitleaks.ts", "guards.ts", "judge.ts", "ledger.ts", "pipeline.ts", "span.ts", "extension.ts"].map((f) => readFileSync(join("src", f), "utf8")).join("\0")).digest("hex").slice(0, 12);
 const { points, cwd, branchLength } = loadPoints(file);
 console.log(`${basename(file)}: ${branchLength} entries on the active branch, ${points.length} compaction points, cwd ${cwd}, code ${code}`);
 
