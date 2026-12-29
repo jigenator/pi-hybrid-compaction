@@ -47,6 +47,7 @@ function reasonWith(spec: string) {
 	const reasoning = spec.split("@")[1];
 	const model = modelOf(spec);
 	const reason: Reason = async (systemPrompt, prompt) => {
+		// SAFETY: Replay passes the selected CLI effort through for provider validation. Unsupported efforts must surface in the chain, not be silently remapped.
 		const r = await retryAssistantCall(() => runtime.completeSimple(model, { systemPrompt, messages: [{ role: "user", content: [{ type: "text", text: prompt }], timestamp: Date.now() }] }, { reasoning, cacheRetention: "none", sessionId: session.sessionId } as any), { enabled: true, maxRetries: 3, baseDelayMs: 2000 }, undefined);
 		const text = r.content.filter((c: any) => c.type === "text").map((c: any) => c.text).join("");
 		lastReply.set(spec, text);

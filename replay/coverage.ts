@@ -2,6 +2,7 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { held, judge } from "./held.ts";
 import { stripFileLists } from "./points.ts";
+import type { Item } from "../src/items.ts";
 import { bootstrap } from "../src/ledger.ts";
 
 const dir = process.argv[2];
@@ -17,7 +18,7 @@ for (let n = 1; n <= 99; n++) {
 	const hybrid = readFileSync(`${base}.hybrid.md`, "utf8");
 	const nativeProse = stripFileLists(readFileSync(`${base}.native.md`, "utf8"));
 	const nativeFacts = bootstrap(nativeProse).items.map((i) => i.text).filter((t) => t.length > 20);
-	const hybridFacts = JSON.parse(readFileSync(`${base}.debug.json`, "utf8")).ledger.items.map((i: any) => i.text as string);
+	const hybridFacts = JSON.parse(readFileSync(`${base}.debug.json`, "utf8")).ledger.items.map((i: Item) => i.text);
 	const [nativeInHybrid, hybridInNative] = await Promise.all([held(nativeFacts, hybrid), oneWay ? [] : held(hybridFacts, nativeProse)]);
 	const missing = nativeFacts.map((fact, i) => ({ fact, p: nativeInHybrid[i] })).filter((x) => x.p < 0.5).sort((a, b) => a.p - b.p);
 	rows.push({ point: n, nativeFacts: nativeFacts.length, nativeInHybrid, hybridFacts: hybridFacts.length, hybridInNative, missing });

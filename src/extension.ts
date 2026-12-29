@@ -5,7 +5,7 @@ import type { JsonValue } from "pi-typesafe";
 import { HardFailure, type Reason } from "./contract.ts";
 import { findKeys } from "./gitleaks.ts";
 import { isBoolean, isNumber, isObject, isText } from "./guards.ts";
-import { JEV_MODEL, type JevJudge, jevJudge } from "./judge.ts";
+import { JEV_MODEL, type JevClient, type JevJudge, jevJudge } from "./judge.ts";
 import { compactSpan, DEFAULTS, MIN_TARGET } from "./pipeline.ts";
 import { FORMAT, readLedger } from "./record.ts";
 import { scrubbed, scrubKeys } from "./redaction.ts";
@@ -35,7 +35,6 @@ const pick = (ctx: ExtensionContext, named: string | undefined) => {
 	return ctx.modelRegistry.find(provider, id.join("/"));
 };
 const missing = (named: string | undefined) => `the model named in the hybridCompaction setting, ${named}, is not available`;
-type JevClient = NonNullable<NonNullable<Parameters<typeof jevJudge>[0]>["client"]>;
 
 function handOver(event: SessionBeforeCompactEvent) {
 	let left = 0;
@@ -107,6 +106,7 @@ export function install(pi: ExtensionAPI, deps: { client?: JevClient; gitleaks?:
 		if (!session) throw new HardFailure("no model is selected");
 		const model = pick(ctx, cfg.model);
 		if (!model) throw new HardFailure(missing(cfg.model));
+		// SAFETY: Pi 1.12 clamps even unrecognized settings strings to the first supported level; do not replace those with the default.
 		const level = clampThinkingLevel(model, cfg.reasoning as any);
 		const name = `${model.provider}/${model.id}`;
 

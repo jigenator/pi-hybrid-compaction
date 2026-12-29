@@ -217,6 +217,7 @@ export function applyOps(ledger: Ledger, ops: JsonValue[], ctx: ApplyContext) {
 	};
 
 	const isDrop = (o: any) => o?.op === "drop";
+	// SAFETY: These are mutable JSON proposals, not trusted Ops. Only tidy and defensive probes precede check; no item is applied until it passes.
 	for (const o of [...(ops as any[]).filter((o) => !isDrop(o)), ...(ops as any[]).filter(isDrop)]) {
 		tidy(o);
 		const asWritten = isObject(o) ? { ...o } : o;
@@ -237,6 +238,7 @@ export function applyOps(ledger: Ledger, ops: JsonValue[], ctx: ApplyContext) {
 				dropNote(old!, o, true);
 			}
 		} else if (o.op === "add") {
+			// SAFETY: check accepts only KINDS; its only conversions here are to state, decision or constraint.
 			const item: Item = { id: `${PREFIX[o.kind as Kind]}${ledger.nextId++}`, kind: o.kind, text: o.text, src: cap8(o.src), seq: ledger.seq };
 			if (o.status) item.status = o.status;
 			ledger.items.push(item);

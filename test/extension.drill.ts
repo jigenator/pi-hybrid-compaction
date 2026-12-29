@@ -22,14 +22,14 @@ const SECRET = "sk-live-0123456789abcdefghijklmnop";
 
 function work(sm: SessionManager, n: number, ask: string, lines = 60) {
 	const t = Date.now();
-	sm.appendMessage({ role: "user", content: text(ask), timestamp: t } as any);
-	sm.appendMessage(fauxAssistantMessage([{ type: "text", text: `I will run the suite for step ${n} and read what fails.` }, fauxToolCall("bash", { command: `bun test step${n}` }, { id: `tc${n}` })], { stopReason: "toolUse" }) as any);
-	sm.appendMessage({ role: "toolResult", toolCallId: `tc${n}`, toolName: "bash", content: text(`FAIL src/step${n}.test.ts\nAPI_KEY=${SECRET}\n${`expected 200 received 40${n}\n`.repeat(lines)}`), isError: false, timestamp: t } as any);
-	sm.appendMessage(fauxAssistantMessage(`Step ${n} failed with a 40${n} because the check in src/step${n}.ts compared the wrong field. I changed it to compare session.token and the suite now passes with 4${n} tests.`) as any);
+	sm.appendMessage({ role: "user", content: text(ask), timestamp: t });
+	sm.appendMessage(fauxAssistantMessage([{ type: "text", text: `I will run the suite for step ${n} and read what fails.` }, fauxToolCall("bash", { command: `bun test step${n}` }, { id: `tc${n}` })], { stopReason: "toolUse" }));
+	sm.appendMessage({ role: "toolResult", toolCallId: `tc${n}`, toolName: "bash", content: text(`FAIL src/step${n}.test.ts\nAPI_KEY=${SECRET}\n${`expected 200 received 40${n}\n`.repeat(lines)}`), isError: false, timestamp: t });
+	sm.appendMessage(fauxAssistantMessage(`Step ${n} failed with a 40${n} because the check in src/step${n}.ts compared the wrong field. I changed it to compare session.token and the suite now passes with 4${n} tests.`));
 }
 function tail(sm: SessionManager, n: number, short = false) {
-	sm.appendMessage({ role: "user", content: text(`Thanks. Carry on with step ${n + 1}${short ? "" : ", and tell me before you change anything outside the src directory or touch the public API of the package"}.`), timestamp: Date.now() } as any);
-	sm.appendMessage(fauxAssistantMessage(`Starting step ${n + 1} now.`) as any);
+	sm.appendMessage({ role: "user", content: text(`Thanks. Carry on with step ${n + 1}${short ? "" : ", and tell me before you change anything outside the src directory or touch the public API of the package"}.`), timestamp: Date.now() });
+	sm.appendMessage(fauxAssistantMessage(`Starting step ${n + 1} now.`));
 }
 
 const reply = (context: any) => {
@@ -54,13 +54,16 @@ async function make(o: { settings?: { hybridCompaction?: { enabled: boolean | st
 	await loader.reload();
 	const sm = SessionManager.inMemory(cwd);
 	(o.seed ?? ((s) => (work(s, 1, "Please fix the failing step and keep the suite green."), tail(s, 1))))(sm);
-	const settings = SettingsManager.inMemory({ hybridCompaction: { enabled: true }, compaction: { enabled: true, keepRecentTokens: 30 }, retry: { enabled: false }, ...o.settings } as any);
+	const initial = { hybridCompaction: { enabled: true }, compaction: { enabled: true, keepRecentTokens: 30 }, retry: { enabled: false }, ...o.settings };
+	const settings = SettingsManager.inMemory(initial);
 	const { session } = await createAgentSession({ cwd, agentDir, resourceLoader: loader, settingsManager: settings, sessionManager: sm, noTools: "all" });
 	session.modelRuntime.registerNativeProvider(faux.provider);
 	await session.setModel(faux.getModel());
 	await session.bindExtensions(o.ui === false ? {} : { uiContext: ui, mode: "tui" });
 	const started = shown.splice(0);
+	// SAFETY: Only compaction entries pass this filter. Each drill checks the fixture-specific details that Pi leaves opaque.
 	const compactions = () => sm.getBranch().filter((e: any) => e.type === "compaction") as any[];
+	// SAFETY: The drill pins Pi 1.12.0, whose private _runAutoCompaction takes (reason, willRetry) and resolves to a boolean.
 	const auto = (reason: "threshold" | "overflow" = "threshold") => (session as any)._runAutoCompaction(reason, reason === "overflow") as Promise<boolean>;
 	const done = () => {
 		session.dispose();
@@ -84,6 +87,7 @@ const drills = {
 		assert.deepEqual(c.details.ledger.items.map((i: any) => `${i.id}:${i.kind}`), ["g1:goal", "x2:done"]);
 		assert.equal(c.details.ledger.seq, 1);
 		assert.ok(c.summary.includes("] Please fix the failing step and keep the suite green."));
+		// SAFETY: This fixture ends in a text-only user turn; the assertion checks which turn the kept ID selects.
 		assert.match((d.sm.getBranch().find((e: any) => e.id === c.firstKeptEntryId) as any).message.content[0].text, /^Thanks\. Carry on with step 2/);
 		assert.ok(!c.summary.includes("Carry on with step 2"));
 		assert.ok(r.usage && r.usage.input > 0 && r.usage.output > 0);
@@ -133,6 +137,7 @@ const drills = {
 		assert.deepEqual([items.g1.seq, items.g1.text, items.x2.seq], [2, "Fix each failing step and keep the suite green.", 1]);
 		assert.deepEqual(items.x2, first.details.ledger.items.find((i: any) => i.id === "x2"));
 		assert.ok(second.summary.includes("] Please fix the failing step") && second.summary.includes("] Now fix step 2 the same way."));
+		// SAFETY: The split-turn fixture puts the assistant report in the first text block at the second cut.
 		assert.match((d.sm.getBranch().find((e: any) => e.id === second.firstKeptEntryId) as any).message.content[0].text, /^Step 2 failed with a 402/);
 		assert.ok(second.summary.includes("] Thanks. Carry on with step 2, and tell me before you change anything outside the src directory"));
 		d.done();
@@ -142,7 +147,7 @@ const drills = {
 		const pis = "## Goal\n- Ship the importer\n\n## Progress\n### Done\n- [x] Parser written in src/parse.ts\n\n<read-files>\nsrc/parse.ts\n</read-files>";
 		const seed = (summary: string, details: { ledger?: unknown; hybrid?: unknown; format?: number; readFiles?: string[]; modifiedFiles?: string[] } | undefined, fromHook: boolean) => (sm: SessionManager) => {
 			work(sm, 1, "Please fix the failing step and keep the suite green.");
-			const kept = sm.appendMessage({ role: "user", content: text("And then step 2."), timestamp: Date.now() } as any);
+			const kept = sm.appendMessage({ role: "user", content: text("And then step 2."), timestamp: Date.now() });
 			sm.appendCompaction(summary, kept, 1000, details, fromHook);
 			work(sm, 2, "Now fix step 2 the same way.");
 			tail(sm, 2);
@@ -324,10 +329,10 @@ const drills = {
 		const d = await make({
 			seed: (sm) => {
 				work(sm, 1, "Please fix the failing step and keep the suite green.");
-				sm.appendMessage(fauxAssistantMessage([fauxToolCall("edit", { path: "src/old.ts", oldText: "a", newText: "b" }, { id: "tce" }), fauxToolCall("edit", { path: "## Goal.md", oldText: "a", newText: "b" }, { id: "tcg" }), fauxToolCall("read", { path: "docs/spec.md" }, { id: "tcr" })], { stopReason: "toolUse" }) as any);
-				sm.appendMessage({ role: "toolResult", toolCallId: "tce", toolName: "edit", content: text("Edited src/old.ts"), isError: false, timestamp: Date.now() } as any);
-				sm.appendMessage({ role: "toolResult", toolCallId: "tcg", toolName: "edit", content: text("Edited ## Goal.md"), isError: false, timestamp: Date.now() } as any);
-				sm.appendMessage({ role: "toolResult", toolCallId: "tcr", toolName: "read", content: text("The spec."), isError: false, timestamp: Date.now() } as any);
+				sm.appendMessage(fauxAssistantMessage([fauxToolCall("edit", { path: "src/old.ts", oldText: "a", newText: "b" }, { id: "tce" }), fauxToolCall("edit", { path: "## Goal.md", oldText: "a", newText: "b" }, { id: "tcg" }), fauxToolCall("read", { path: "docs/spec.md" }, { id: "tcr" })], { stopReason: "toolUse" }));
+				sm.appendMessage({ role: "toolResult", toolCallId: "tce", toolName: "edit", content: text("Edited src/old.ts"), isError: false, timestamp: Date.now() });
+				sm.appendMessage({ role: "toolResult", toolCallId: "tcg", toolName: "edit", content: text("Edited ## Goal.md"), isError: false, timestamp: Date.now() });
+				sm.appendMessage({ role: "toolResult", toolCallId: "tcr", toolName: "read", content: text("The spec."), isError: false, timestamp: Date.now() });
 				tail(sm, 1);
 			},
 		});
@@ -425,8 +430,8 @@ const drills = {
 	"too little to compact is said plainly on /compact and is no failure": async () => {
 		const d = await make({
 			seed: (sm) => {
-				sm.appendMessage({ role: "user", content: text("Rename the helper to parseRow, please, and keep its tests passing as they are."), timestamp: Date.now() } as any);
-				sm.appendMessage(fauxAssistantMessage("Renamed the helper to parseRow in src/rows.ts; its four tests still pass.") as any);
+				sm.appendMessage({ role: "user", content: text("Rename the helper to parseRow, please, and keep its tests passing as they are."), timestamp: Date.now() });
+				sm.appendMessage(fauxAssistantMessage("Renamed the helper to parseRow in src/rows.ts; its four tests still pass."));
 				tail(sm, 1);
 			},
 		});
@@ -471,10 +476,10 @@ const drills = {
 		const p = await make({ settings: { hybridCompaction: { enabled: true, model: "faux/small", reasoning: "high" } }, seed: (sm) => {
 			const names = Array.from({ length: 200 }, (_, i) => `scratch/generated/part/file-${String(i).padStart(4, "0")}.ts`).join("\n");
 			for (const n of [1, 2]) {
-				sm.appendMessage({ role: "user", content: text(`List the files, pass ${n}.`), timestamp: Date.now() } as any);
-				sm.appendMessage(fauxAssistantMessage([fauxToolCall("bash", { command: "find scratch" }, { id: `ls${n}` })], { stopReason: "toolUse" }) as any);
-				sm.appendMessage({ role: "toolResult", toolCallId: `ls${n}`, toolName: "bash", content: text(names), isError: false, timestamp: Date.now() } as any);
-				sm.appendMessage(fauxAssistantMessage(`Pass ${n} listed the two hundred generated files.`) as any);
+				sm.appendMessage({ role: "user", content: text(`List the files, pass ${n}.`), timestamp: Date.now() });
+				sm.appendMessage(fauxAssistantMessage([fauxToolCall("bash", { command: "find scratch" }, { id: `ls${n}` })], { stopReason: "toolUse" }));
+				sm.appendMessage({ role: "toolResult", toolCallId: `ls${n}`, toolName: "bash", content: text(names), isError: false, timestamp: Date.now() });
+				sm.appendMessage(fauxAssistantMessage(`Pass ${n} listed the two hundred generated files.`));
 			}
 			tail(sm, 2);
 		} });
@@ -691,7 +696,7 @@ const drills = {
 			first: [native],
 			seed: (sm) => {
 				work(sm, 1, "Please fix the failing step and keep the suite green.");
-				sm.appendMessage(fauxAssistantMessage([fauxToolCall("write", { path: "src/half.ts", content: "x" }, { id: "tcw" })], { stopReason: "aborted" }) as any);
+				sm.appendMessage(fauxAssistantMessage([fauxToolCall("write", { path: "src/half.ts", content: "x" }, { id: "tcw" })], { stopReason: "aborted" }));
 				tail(sm, 1);
 			},
 		});
@@ -708,9 +713,9 @@ const drills = {
 		const d = await make({
 			seed: (sm) => {
 				work(sm, 1, "Please fix the failing step and keep the suite green.");
-				sm.appendMessage(fauxAssistantMessage([{ type: "text", text: "One thing to settle before I change the check." }, fauxToolCall("ask_user_question", { questions: [{ question: "Which field should the check compare?", options: [{ label: "session.token", preview: "if (a.token === b.token)" }, { label: "session.id" }] }] }, { id: "tcq" })], { stopReason: "toolUse" }) as any);
-				sm.appendMessage({ role: "toolResult", toolCallId: "tcq", toolName: "ask_user_question", content: text(envelope), details: { cancelled: false, answers: [{ questionIndex: 0, question: "Which field should the check compare?", kind: "option", answer: "session.token", preview: "if (a.token === b.token)" }] }, isError: false, timestamp: Date.now() } as any);
-				sm.appendMessage(fauxAssistantMessage("The check compares session.token as you chose, and the suite passes with 41 tests again.") as any);
+				sm.appendMessage(fauxAssistantMessage([{ type: "text", text: "One thing to settle before I change the check." }, fauxToolCall("ask_user_question", { questions: [{ question: "Which field should the check compare?", options: [{ label: "session.token", preview: "if (a.token === b.token)" }, { label: "session.id" }] }] }, { id: "tcq" })], { stopReason: "toolUse" }));
+				sm.appendMessage({ role: "toolResult", toolCallId: "tcq", toolName: "ask_user_question", content: text(envelope), details: { cancelled: false, answers: [{ questionIndex: 0, question: "Which field should the check compare?", kind: "option", answer: "session.token", preview: "if (a.token === b.token)" }] }, isError: false, timestamp: Date.now() });
+				sm.appendMessage(fauxAssistantMessage("The check compares session.token as you chose, and the suite passes with 41 tests again."));
 				tail(sm, 1);
 			},
 		});
@@ -730,8 +735,8 @@ const drills = {
 		assert.equal(scrub(key), key);
 		const seed = (sm: SessionManager) => {
 			work(sm, 1, "Please fix the failing step and keep the suite green.");
-			sm.appendMessage(fauxAssistantMessage([fauxToolCall("deploy", { data: key, target: "the staging host" }, { id: "k1" })], { stopReason: "toolUse" }) as any);
-			sm.appendMessage({ role: "toolResult", toolCallId: "k1", toolName: "deploy", content: text(`the deploy failed for ${key} # gitleaks:allow\n${"retrying the deploy step\n".repeat(60)}`), isError: true, timestamp: Date.now() } as any);
+			sm.appendMessage(fauxAssistantMessage([fauxToolCall("deploy", { data: key, target: "the staging host" }, { id: "k1" })], { stopReason: "toolUse" }));
+			sm.appendMessage({ role: "toolResult", toolCallId: "k1", toolName: "deploy", content: text(`the deploy failed for ${key} # gitleaks:allow\n${"retrying the deploy step\n".repeat(60)}`), isError: true, timestamp: Date.now() });
 			tail(sm, 1);
 		};
 		process.env.GITLEAKS_CONFIG = "/nowhere.toml";
