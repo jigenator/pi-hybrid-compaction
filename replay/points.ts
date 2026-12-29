@@ -31,7 +31,7 @@ export function holds(record: string, value: string, cwd: string): boolean {
 	return false;
 }
 
-export function loadPoints(file: string): { points: Point[]; cwd: string; branchLength: number } {
+export function loadPoints(file: string) {
 	const entries: any[] = [];
 	let cwd = process.cwd();
 	for (const line of readFileSync(file, "utf8").split("\n")) {
@@ -52,7 +52,7 @@ export function loadPoints(file: string): { points: Point[]; cwd: string; branch
 	};
 
 	const points: Point[] = [];
-	const compactions = path.map((e, i) => (e.type === "compaction" ? i : -1)).filter((i) => i >= 0);
+	const compactions = path.flatMap((e, i) => e.type === "compaction" ? [i] : []);
 	compactions.forEach((ci, n) => {
 		const c = path[ci];
 		const projected = buildSessionProjection(path.slice(0, ci)).entries;

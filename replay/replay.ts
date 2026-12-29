@@ -86,7 +86,7 @@ async function runChain(spec: string) {
 		const started = Date.now();
 		// One judge per compaction, as live: its count of unanswered requests in a row must not carry into the next point.
 		// JEV_POOL caps this when several replays run at once: 130 requests in flight across processes ran without a failure, more is untested.
-		const judge = jevJudge({ concurrency: Number(process.env.JEV_POOL) || Math.max(4, Math.floor(48 / models.length)), client: createTypeSafe({ backend, maxRequests: 1_000_000, ...(jevModel ? { model: jevModel } : {}) }) });
+		const judge = jevJudge({ concurrency: Number(process.env.JEV_POOL) || Math.max(4, Math.floor(48 / models.length)), client: createTypeSafe({ backend, maxRequests: 1_000_000, ...(jevModel && { model: jevModel }) }) });
 		for (let attempt = 1; attempt <= 2 && !row.ok && !row.final; attempt++) try { // a second attempt only for an unusable reply, as live
 			lastReply.delete(spec); // an attempt that fails before its reply saves none, not the last one's
 			const previousSummary = ledger ? undefined : points[points.indexOf(p) - 1]?.native.summary;
@@ -94,7 +94,7 @@ async function runChain(spec: string) {
 			const transcriptChars = (model.contextWindow - Math.min(model.maxTokens, 32_000)) * 3 - (ledger ? render({ ...ledger, pathsShown: 0 }).length : (previousSummary?.length ?? 0)) - 10_000;
 			// Redacted on the way to Jev as live. Not as live: the file lists come from the span alone, without Pi's own count.
 			const redact = scrubKeys((await findKeys([p.entries, previousSummary, ledger && render(ledger)])).keys); // as live, but a gitleaks that fails stops the replay
-			const r = await compactSpan({ ledger, previousSummary, entries: p.entries }, { judge: scrubbed(judge, redact), reason }, { cwd, transcriptChars, redact, ...(budgetChars ? { budgetChars } : {}) });
+			const r = await compactSpan({ ledger, previousSummary, entries: p.entries }, { judge: scrubbed(judge, redact), reason }, { cwd, transcriptChars, redact, ...(budgetChars && { budgetChars }) });
 			ledger = r.ledger;
 			Object.assign(row, { ok: true, error: undefined, attempts: attempt, effort: spec.split("@")[1], ...lastThinking.get(spec), ...r.stats, jevModel: judge.model, recallHybrid: recall(p.needed, r.summary), recallNative: recall(p.needed, p.native.summary), recallNativeProse: recall(p.needed, p.native.prose) });
 			writeFileSync(join(dir, `point-${String(p.n).padStart(2, "0")}.hybrid.md`), r.summary);
