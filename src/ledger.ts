@@ -43,9 +43,12 @@ export type Op =
 export function bootstrap(prose: string) {
 	const ledger = emptyLedger();
 	const list = (tag: string) => [...new Set([...prose.matchAll(new RegExp(`<${tag}>([\\s\\S]*?)</${tag}>`, "g"))].flatMap((m) => m[1].split("\n").map((l) => l.trim()).filter(Boolean)))];
+
 	ledger.modified = list("modified-files");
 	ledger.read = list("read-files");
+
 	const body = prose.replace(/<(read-files|modified-files)>[\s\S]*?<\/\1>/g, "").replace(/^<other-paths>\n\(named in [^\n]*\n(?:\S+\n)*<\/other-paths>$/gm, "");
+
 	const kindOf = (h: string) =>
 		/goal|original request/i.test(h) ? "goal"
 		: /constraint|preference/i.test(h) ? "constraint"
@@ -54,28 +57,39 @@ export function bootstrap(prose: string) {
 		: /done|progress/i.test(h) ? "done"
 		: /next/i.test(h) ? "next"
 		: "state";
+
 	let kind: Kind = "state";
 	let cur: string[] = [];
+
 	const flush = () => {
 		const text = oneLine(cur.join("\n"));
+
 		cur = [];
+
 		if (text && !/^[-*_\s]*$/.test(text)) ledger.items.push({ id: `${PREFIX[kind]}${ledger.nextId++}`, kind, text: text.replace(/^([-*]|\d+\.)\s+(\[[ x]\]\s+)?/, ""), src: [], seq: 0, legacy: true });
 	};
+
 	for (const line of body.split("\n")) {
 		const h = line.match(/^#{2,4}\s+(.*)/);
+
 		if (h) {
 			flush();
+
 			kind = kindOf(h[1]);
 		} else if (/^([-*]|\d+\.)\s/.test(line) || !line.trim()) {
 			flush();
+
 			cur.push(line);
 		} else cur.push(line);
 	}
+
 	flush();
+
 	return ledger;
 }
 
 const USER_CAP = 6000;
+
 /** Messages over 6,000 characters keep their head and tail here; the original stays in session history. */
 export const capUser = (text: string) =>
 	text.length <= USER_CAP ? text : `${first(text, 4000)}\n[… ${text.length - 5500} chars omitted; original in session history …]\n${last(text, 1500)}`;

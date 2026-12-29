@@ -33,11 +33,15 @@ const OLD_SHARE = 1 / 8;
  */
 export function fitBudget(ledger: Ledger, budgetChars: number, reserve = 0) {
 	let userChars = ledger.users.reduce((n, u) => n + userLine(u).length + 1, 0);
+
 	while (render(ledger).length > budgetChars && userChars > budgetChars * USER_SHARE && ledger.users.length > 1 && (ledger.users[1].seq ?? 0) < ledger.seq) {
 		userChars -= userLine(ledger.users[1]).length + 1;
+
 		ledger.users.splice(1, 1);
+
 		ledger.usersOmitted = (ledger.usersOmitted ?? 0) + 1;
 	}
+
 	const sourcedGoal = ledger.items.some((i) => i.kind === "goal" && !i.legacy);
 	const leaves = (i: Item) => (i.legacy ? i.kind !== "goal" || sourcedGoal : RETIRABLE.has(i.kind) || SLOW.has(i.kind));
 	const age = (i: Item) => i.seq + (SLOW.has(i.kind) || !RETIRABLE.has(i.kind) ? SLOW_BY : 0);
@@ -46,12 +50,17 @@ export function fitBudget(ledger: Ledger, budgetChars: number, reserve = 0) {
 	const retired: string[] = [];
 	const without = render({ ...ledger, retired: ledger.retired + order.length, items: ledger.items.filter((i) => !order.includes(i)) }).length;
 	const limit = Math.max(budgetChars - reserve, without + budgetChars * OLD_SHARE);
+
 	for (const i of order) {
 		if (render(ledger).length <= limit) break;
+
 		ledger.items.splice(ledger.items.indexOf(i), 1);
+
 		ledger.retired++;
+
 		retired.push(i.id);
 	}
+
 	return retired;
 }
 

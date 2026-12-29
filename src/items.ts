@@ -1,4 +1,5 @@
 export const KINDS = ["goal", "constraint", "decision", "rejected", "open", "done", "evidence", "note", "state", "next"] as const;
+
 export type Kind = (typeof KINDS)[number];
 
 export const PREFIX: Record<Kind, string> = { goal: "g", constraint: "c", decision: "d", rejected: "r", open: "o", done: "x", evidence: "v", note: "a", state: "s", next: "n" };

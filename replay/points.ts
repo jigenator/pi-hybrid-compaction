@@ -21,11 +21,15 @@ export const stripFileLists = (summary: string) => summary.replace(/<(read-files
  */
 export function holds(record: string, value: string, cwd: string) {
 	if (record.includes(value)) return true;
+
 	for (const root of [cwd, cwd.replace(homedir(), "~")]) {
 		if (!value.startsWith(`${root}/`)) continue;
+
 		const rel = value.slice(root.length + 1).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
 		if (new RegExp(`(^|[^\\w./~-])${rel}($|[^\\w-])`, "m").test(record)) return true;
 	}
+
 	return false;
 }
 
@@ -33,37 +37,49 @@ export function holds(record: string, value: string, cwd: string) {
 export function loadPoints(file: string) {
 	const entries: any[] = [];
 	let cwd = process.cwd();
+
 	for (const line of readFileSync(file, "utf8").split("\n")) {
 		if (!line) continue;
+
 		const e = JSON.parse(line);
+
 		if (e.type === "session") cwd = e.cwd ?? cwd;
 		else entries.push(e);
 	}
+
 	const byId = new Map(entries.map((e) => [e.id, e]));
 	const path: any[] = [];
+
 	for (let e = entries.at(-1); e; e = e.parentId ? byId.get(e.parentId) : undefined) path.unshift(e);
 
 	const textOf = (e: any, withResults: boolean) => {
 		const m = e.type === "message" ? e.message : e.type === "custom_message" ? { role: "custom", content: e.content } : undefined;
+
 		if (!m || m.role === "system" || (m.role === "toolResult" && !withResults)) return "";
+
 		if (isText(m.content)) return m.content;
+
 		return (m.content ?? []).map((b: any) => (b.type === "text" ? b.text : b.type === "toolCall" ? JSON.stringify(b.arguments) : "")).join("\n");
 	};
 
 	const points: Point[] = [];
 	const compactions = path.flatMap((e, i) => e.type === "compaction" ? [i] : []);
+
 	compactions.forEach((ci, n) => {
 		const c = path[ci];
 		const projected = buildSessionProjection(path.slice(0, ci)).entries;
 		const prev = projected.findIndex((p) => p.sourceEntry.type === "compaction" && p.messages.length > 0);
 		const end = c.firstKeptEntryId === c.id ? projected.length : projected.findIndex((p) => p.sourceEntry.id === c.firstKeptEntryId);
+
 		if (end < 0) throw new Error(`point ${n + 1}: kept boundary ${c.firstKeptEntryId} is not in the projection`);
+
 		const span = projected.slice(prev + 1, end).filter((p) => p.messages.length).map((p) => ({ id: p.sourceEntry.id, messages: p.messages }));
 		const spanText = span.map((s) => textOf(byId.get(s.id), true)).join("\n");
 		const tailText = projected.slice(end).map((p) => textOf(p.sourceEntry, true)).join("\n");
 		const nextEnd = compactions[n + 1] ?? path.length;
 		const nextText = path.slice(ci + 1, nextEnd).map((e) => textOf(e, false)).join("\n");
 		const lastModel = path.slice(0, ci).findLast((e) => e.type === "message" && e.message.role === "assistant")?.message.model;
+
 		points.push({
 			n: n + 1,
 			entries: span,
@@ -77,5 +93,6 @@ export function loadPoints(file: string) {
 			needed: [...new Set(anchors(nextText))].filter((a) => spanText.includes(a) && !tailText.includes(a)),
 		});
 	});
+
 	return { points, cwd, branchLength: path.length };
 }
