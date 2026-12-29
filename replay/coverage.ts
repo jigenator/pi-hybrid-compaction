@@ -1,8 +1,8 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { bootstrap } from "../src/ledger.ts";
 import { held, judge } from "./held.ts";
 import { stripFileLists } from "./points.ts";
+import { bootstrap } from "../src/ledger.ts";
 
 const dir = process.argv[2];
 const only = process.argv.includes("--points") ? process.argv[process.argv.indexOf("--points") + 1].split(",").map(Number) : undefined;

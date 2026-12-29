@@ -1,10 +1,10 @@
 import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { scrub } from "../src/extension.ts";
-import { DEFAULTS, durableStatements } from "../src/pipeline.ts";
-import { extractSpan } from "../src/span.ts";
 import { ask, held, judge } from "./held.ts";
 import { loadPoints, stripFileLists } from "./points.ts";
+import { DEFAULTS, durableStatements } from "../src/pipeline.ts";
+import { scrub } from "../src/redaction.ts";
+import { extractSpan } from "../src/span.ts";
 
 const [file, outDir] = process.argv.slice(2);
 const only = process.argv.includes("--points") ? process.argv[process.argv.indexOf("--points") + 1].split(",").map(Number) : undefined;

@@ -1,8 +1,8 @@
-import { isText } from "../src/guards.ts";
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { buildSessionProjection } from "@earendil-works/pi-coding-agent";
-import { anchors } from "../src/ledger.ts";
+import { anchors } from "../src/anchors.ts";
+import { isText } from "../src/guards.ts";
 import type { SpanEntry } from "../src/span.ts";
 
 export interface Point {

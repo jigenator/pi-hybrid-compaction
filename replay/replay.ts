@@ -4,12 +4,14 @@ import { basename, join } from "node:path";
 import { retryAssistantCall } from "@earendil-works/pi-ai";
 import { createAgentSession, SessionManager } from "@earendil-works/pi-coding-agent";
 import { backendFromEnvironment, createTypeSafe, modelFromEnvironment } from "pi-typesafe";
-import { findKeys } from "../src/gitleaks.ts";
-import { JEV_MODEL, scrubbed, scrubKeys } from "../src/extension.ts";
-import { jevJudge } from "../src/judge.ts";
-import { type Ledger, render } from "../src/ledger.ts";
-import { compactSpan, HardFailure, type Reason } from "../src/pipeline.ts";
 import { holds, loadPoints } from "./points.ts";
+import { HardFailure, type Reason } from "../src/contract.ts";
+import { findKeys } from "../src/gitleaks.ts";
+import { JEV_MODEL, jevJudge } from "../src/judge.ts";
+import type { Ledger } from "../src/ledger.ts";
+import { compactSpan } from "../src/pipeline.ts";
+import { scrubbed, scrubKeys } from "../src/redaction.ts";
+import { render } from "../src/render.ts";
 
 const args = process.argv.slice(2);
 const flag = (name: string, fallback: string) => {
@@ -26,7 +28,7 @@ const seed = flag("seed", "");
 const file = args[0];
 if (!file) throw new Error("usage: bun replay/replay.ts <session.jsonl> [--models a/b,c/d] [--limit n] [--reasoning low]");
 
-const code = createHash("sha256").update(["gitleaks.ts", "guards.ts", "judge.ts", "ledger.ts", "pipeline.ts", "span.ts", "extension.ts"].map((f) => readFileSync(join("src", f), "utf8")).join("\0")).digest("hex").slice(0, 12);
+const code = createHash("sha256").update(["anchors.ts", "budget.ts", "contract.ts", "excerpt.ts", "extension.ts", "gitleaks.ts", "guards.ts", "items.ts", "judge.ts", "ledger.ts", "operations.ts", "paths.ts", "pipeline.ts", "questions.ts", "record.ts", "redaction.ts", "render.ts", "span.ts", "statements.ts"].map((f) => readFileSync(join("src", f), "utf8")).join("\0")).digest("hex").slice(0, 12);
 const { points, cwd, branchLength } = loadPoints(file);
 console.log(`${basename(file)}: ${branchLength} entries on the active branch, ${points.length} compaction points, cwd ${cwd}, code ${code}`);
 

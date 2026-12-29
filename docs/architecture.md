@@ -1,6 +1,6 @@
 # Architecture
 
-Status: current system at `baffeb1`. Evidence: [manifest](../package.json), the six source modules, live and replay entry points and representative [units](../src/pipeline.test.ts) and [drills](../test/extension.drill.ts). This is a code trace, not a live-provider or performance audit. [Adoption gaps](conventions.md#adoption-gaps) describe proposed work.
+Status: current system. Evidence: [manifest](../package.json), source modules, live and replay entry points and representative [units](../src/pipeline.test.ts) and [drills](../test/extension.drill.ts). This is a code trace, not a live-provider or performance audit. [Adoption gaps](conventions.md#adoption-gaps) describe proposed work.
 
 ## System and module map
 
@@ -9,7 +9,10 @@ The extension runs inside Pi. Replay is a separate caller, not another implement
 ```mermaid
 flowchart TD
     Pi -->|loads| Hook[extension.ts]
-    Replay[replay.ts] -->|imports redaction and model default| Hook
+    Replay[replay.ts] --> Redact[redaction.ts]
+    Hook --> Redact
+    Hook --> Record[record.ts]
+    Record --> Render[render.ts]
     Replay -->|loads points| Points[points.ts]
     Hook -->|scans| Scan[gitleaks.ts]
     Replay -->|scans| Scan
@@ -17,8 +20,13 @@ flowchart TD
     Hook -->|calls| Pipeline[pipeline.ts]
     Replay -->|calls| Pipeline
     Pipeline -->|extracts and serializes| Span[span.ts]
-    Pipeline -->|validates and renders| Ledger[ledger.ts]
-    Ledger -->|uses text helpers| Span
+    Span --> Excerpt[excerpt.ts]
+    Pipeline --> Excerpt
+    Pipeline --> Ledger[ledger.ts]
+    Pipeline --> Operations[operations.ts]
+    Pipeline --> Budget[budget.ts]
+    Budget --> Render
+    Pipeline --> Render
     Pipeline -->|injected Judge| Judge[judge.ts]
     Judge -->|pi-typesafe| Jev
     Pipeline -->|injected Reason| Model[Pi model runtime]
@@ -26,10 +34,15 @@ flowchart TD
 
 | Module/path | Purpose | Entry point | Dependencies |
 | --- | --- | --- | --- |
-| [extension.ts](../src/extension.ts) | Pi hook, settings, disclosure, redaction, deadlines and reporting | Default export calls `install`; `readLedger` guards continuation | Pi, pi-typesafe, scanner, judge, pipeline, ledger |
-| [pipeline.ts](../src/pipeline.ts) | One attempt and its final checks | `compactSpan(input, deps, options)` | Span, ledger, injected `Judge` and `Reason`; owns `HardFailure` |
-| [span.ts](../src/span.ts) | Projected messages, excerpts, attribution, question wording and transcript | `extractSpan`, `outputExcerpt`, `serializeSpan` | Node path operations |
-| [ledger.ts](../src/ledger.ts) | Item identity, sources, changes, retirement and record text | `ruleOps`, `applyOps`, `fitBudget`, `render` | Span helpers and types; `seenPaths` defaults to local filesystem checks |
+| [extension.ts](../src/extension.ts) | Pi hook, settings, disclosure, deadlines and reporting | Default export calls `install` | Pi, pi-typesafe, scanner, judge, pipeline, record and redaction |
+| [record.ts](../src/record.ts), [render.ts](../src/render.ts) | Persisted format and exact-text check | `readLedger`, `render`, `pathRoom`, `showPaths` | Item, ledger and path rules |
+| [redaction.ts](../src/redaction.ts), [guards.ts](../src/guards.ts) | Jev text and request scrubbing; primitive checks at input boundaries | `scrubKeys`, `scrubbed`, `isText` | Judge contract, SDK JSON types |
+| [pipeline.ts](../src/pipeline.ts), [contract.ts](../src/contract.ts) | One attempt, final checks and injected interfaces | `compactSpan(input, deps, options)`; contract owns `HardFailure` | Span, ledger, operations, fitting, injected `Judge` and `Reason` |
+| [span.ts](../src/span.ts), [excerpt.ts](../src/excerpt.ts) | Projection, attribution, transcript and evidence selection | `extractSpan`, `serializeSpan`, `outputExcerpt` | Guards and JSON types |
+| [statements.ts](../src/statements.ts), [questions.ts](../src/questions.ts) | Fact selection and calibrated Jev wording | `statements`, `chunks`, `likely`, `HELD` | Span and excerpt |
+| [ledger.ts](../src/ledger.ts), [items.ts](../src/items.ts) | Previous memory, item identity and user quotes | `emptyLedger`, `bootstrap`, `oneLine`, `capUser` | Excerpt |
+| [operations.ts](../src/operations.ts), [anchors.ts](../src/anchors.ts) | Sources, judgments and mutation | `ruleOps`, `applyOps`, `anchors` | Ledger, item kinds, excerpt and guards |
+| [budget.ts](../src/budget.ts), [paths.ts](../src/paths.ts) | Retirement, file tracking and inventory | `fitBudget`, `fileLists`, `seenPaths` | Render, ledger, anchors, Node path and local existence checks |
 | [judge.ts](../src/judge.ts) | Request pool, retries, outage detection and refusal | `jevJudge` | pi-typesafe, timers, pipeline contract and error class |
 | [gitleaks.ts](../src/gitleaks.ts) | Local secret discovery | `findKeys` | Child process, restricted environment and stdin |
 | [replay.ts](../replay/replay.ts) | Evaluate a chain and save files | CLI, `runChain` | [points.ts](../replay/points.ts), Pi, pi-typesafe and the live modules above |
@@ -106,7 +119,7 @@ See [paid-check boundaries](../CONTRIBUTING.md#full-validation-sequence) first. 
 
 ## Where the next change belongs
 
-For another recognizable test-failure line, change selection in `span.ts`'s `outputExcerpt`. Follow its callers in `pipeline.ts` (redacted triage) and `serializeSpan` (transcript). Keep head/tail and length limits, chronology and quoting. Add synthetic middle-hit, no-hit and secret cases in the unit suite. No provider, UI or storage change is needed. If only a warning changes, use the hook and a notification drill instead.
+For another recognizable test-failure line, change selection in `excerpt.ts`'s `outputExcerpt`. Follow its callers in `pipeline.ts` (redacted triage) and `serializeSpan` (transcript). Keep head/tail and length limits, chronology and quoting. Add synthetic middle-hit, no-hit and secret cases in the unit suite. No provider, UI or storage change is needed. If only a warning changes, use the hook and a notification drill instead.
 
 ## Evolution and known limits
 

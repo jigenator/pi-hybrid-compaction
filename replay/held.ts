@@ -1,6 +1,7 @@
-import { scrubbed } from "../src/extension.ts";
 import { jevJudge } from "../src/judge.ts";
-import { chunks, HELD } from "../src/span.ts";
+import { HELD } from "../src/questions.ts";
+import { scrubbed } from "../src/redaction.ts";
+import { chunks } from "../src/statements.ts";
 
 export const judge = jevJudge({ concurrency: 32 });
 /** As live, what is shaped like a credential or an e-mail address is blanked on the way to Jev. */

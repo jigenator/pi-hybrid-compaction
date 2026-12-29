@@ -1,10 +1,19 @@
 import type { JsonValue } from "pi-typesafe";
 import { expect, test } from "bun:test";
 import { type SystemOneRequest, TypeSafeIntegrationError } from "pi-typesafe";
+import { anchors } from "./anchors.ts";
+import { fitBudget, fixedChars } from "./budget.ts";
+import { HardFailure, type Judge, type Reason } from "./contract.ts";
+import { excerpt, outputExcerpt } from "./excerpt.ts";
+import type { Item, Kind } from "./items.ts";
 import { jevJudge } from "./judge.ts";
-import { anchors, applyOps, bootstrap, capUser, emptyLedger, fitBudget, fixedChars, type Item, type Kind, type Ledger, pathRoom, render, seenPaths, showPaths } from "./ledger.ts";
-import { compactSpan, HardFailure, type Judge, type Reason } from "./pipeline.ts";
-import { excerpt, extractSpan, fileLists, outputExcerpt, serializeSpan, type Call, type SpanEntry, statements } from "./span.ts";
+import { bootstrap, capUser, emptyLedger, type Ledger } from "./ledger.ts";
+import { applyOps } from "./operations.ts";
+import { seenPaths, fileLists } from "./paths.ts";
+import { compactSpan } from "./pipeline.ts";
+import { pathRoom, render, showPaths } from "./render.ts";
+import { extractSpan, serializeSpan, type Call, type SpanEntry } from "./span.ts";
+import { statements } from "./statements.ts";
 
 const user = (id: string, text: string): SpanEntry => ({ id, messages: [{ role: "user", content: [{ type: "text", text }] }] });
 const call = (id: string, tool: string, args: Call["args"], out: string, isError = false): SpanEntry[] => [
