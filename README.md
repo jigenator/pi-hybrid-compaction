@@ -133,17 +133,8 @@ set this in `~/.pi/agent/settings.json`, once for each model you use:
 
 ## Development
 
-```bash
-bun install
-bun test test/pipeline.test.ts        # unit tests
-bun run typecheck
-bun run test                          # also drives a real Pi session with a scripted model
-bun run check:live                    # loads it in Pi and calls the real Jev
-bun run replay <session.jsonl> --models provider/id
-```
-
-The type check and the last three expect Pi installed globally with Bun, and `tsconfig.json` expects the checkout two directories below your home.
-Replays send session content to Jev and to the models you name; their output stays in `replay/out*/`, which git ignores.
+See [Contributing](CONTRIBUTING.md) for setup, lint, type checking, offline tests and the separate paid checks.
+The [architecture guide](docs/architecture.md) follows a compaction from Pi's hook to the saved record.
 
 ## License
 
