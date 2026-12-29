@@ -3,7 +3,7 @@ import { TypeSafeIntegrationError } from "pi-typesafe";
 import { jevJudge } from "../src/judge.ts";
 import { anchors, applyOps, bootstrap, capUser, emptyLedger, fitBudget, fixedChars, type Item, type Kind, type Ledger, pathRoom, render, seenPaths, showPaths } from "../src/ledger.ts";
 import { compactSpan, HardFailure, type Judge, type Reason } from "../src/pipeline.ts";
-import { excerpt, extractSpan, fileLists, serializeSpan, type SpanEntry, statements } from "../src/span.ts";
+import { excerpt, extractSpan, fileLists, outputExcerpt, serializeSpan, type SpanEntry, statements } from "../src/span.ts";
 
 const user = (id: string, text: string): SpanEntry => ({ id, messages: [{ role: "user", content: [{ type: "text", text }] }] });
 const call = (id: string, tool: string, args: object, out: string, isError = false): SpanEntry[] => [
@@ -50,6 +50,101 @@ test("triage decides how much of each output the reasoning model reads", async (
 	expect(reason.prompt).toContain("expected 3 received 5"); // evidence excerpt keeps the tail
 	expect(reason.prompt).not.toContain("export const x = 1"); // a routine read is one line
 	expect(reason.prompt).toContain("[t:t4] bash: ls /tmp/scratch → ok"); // and every call keeps its line
+});
+
+const noise = "running a case\n".repeat(800);
+
+async function excerptsFor(out: string, score: Judge = judge, redact?: (s: string) => string) {
+	const reason = reasonWith(SOME);
+	const asked: string[] = [];
+	const spy: Judge = async (reqs) => {
+		asked.push(...reqs.filter((r) => "finding" in r.questions).map((r) => (r.state.call as any).excerpt));
+		return score(reqs);
+	};
+	const { stats } = await compactSpan({ entries: call("t2", "bash", { command: "bun test" }, out) }, { judge: spy, reason }, { cwd: "/w", redact });
+	expect(asked).toHaveLength(1);
+	return { triage: asked[0], prompt: reason.prompt, stats };
+}
+
+test("a failure buried in a long log reaches triage and earns its place in the transcript", async () => {
+	const failed = "FAIL river.test.ts: the bank moved";
+	const { triage, prompt, stats } = await excerptsFor(`${noise}${failed}\n  at river.ts:42\n${noise}`);
+	expect(triage).toContain(failed);
+	expect(stats.calls.evidence).toBe(1);
+	expect(prompt).toContain(`${failed}\n  at river.ts:42`);
+});
+
+test("with nothing to add, both models get exactly the old excerpts", async () => {
+	const out = `${noise}exit code 0\n${noise}`;
+	const { triage, prompt } = await excerptsFor(out, async (reqs) => reqs.map(() => ({ finding: 0.9 })));
+	expect(triage).toBe(excerpt(out, 700, 900));
+	expect(prompt).toContain(`\n<<<\n${excerpt(out, 1500, 2500)}\n>>>`);
+	for (const s of ["FAIL".padEnd(1660), `ERROR ${"x".repeat(20000)} exit code 1`]) expect(outputExcerpt(s, 700, 900, 600)).toBe(excerpt(s, 700, 900));
+});
+
+test("a secret on a middle line is blanked before the line is cut, only for triage", async () => {
+	const key = `KEY-${"k".repeat(300)}`;
+	const { triage, prompt } = await excerptsFor(`${noise}FAIL authentication: ${key}\n${noise}`, judge, (s) => s.replace(key, "[gone]"));
+	expect(triage).toContain("FAIL authentication: [gone]");
+	expect(triage).not.toContain("kkk");
+	expect(prompt).toContain(`FAIL authentication: ${key.slice(0, 100)}`);
+});
+
+test("warnings, comparison values and successful checks also count when there is no failure", () => {
+	for (const line of ["warning: stale cache", "Expected: 3\nReceived: 5", "27 tests passed"]) {
+		expect(outputExcerpt(`${noise}${line}\n${noise}`, 700, 900, 600)).toContain(line);
+	}
+});
+
+test("middle lines keep their order, count every gap and leave room for the two ends", () => {
+	const passes = Array.from({ length: 500 }, (_, i) => `PASS case ${i}\n`).join("");
+	const failed = "AssertionError: bank";
+	const out = `start\n${passes}${failed}\nleft bank\n${failed}\n${noise}panic: rollback\n${"error: ".padEnd(279, "x")}😀${"y".repeat(50000)}\n${noise}end`;
+	const text = outputExcerpt(out, 700, 900, 600);
+	expect(text.length).toBeLessThanOrEqual(excerpt(out, 700, 900).length + 600);
+	expect(text.startsWith(out.slice(0, 700)) && text.endsWith(out.slice(-900))).toBe(true);
+	expect(text.split(failed)).toHaveLength(2);
+	expect(text).toContain(`${failed}\nleft bank`);
+	expect(text).toContain("panic: rollback\nerror: ");
+	expect(text.isWellFormed()).toBe(true);
+	expect(text).not.toContain("😀");
+	let offset = 0;
+	const pieces = text.split(/\n\[… (\d+) chars omitted …\]\n/);
+	for (const [i, part] of pieces.entries()) {
+		if (i % 2) offset += Number(part);
+		else {
+			expect(part).toBe(out.slice(offset, offset + part.length));
+			offset += part.length;
+		}
+	}
+	expect(offset).toBe(out.length);
+});
+
+test("even guarded middle lines fit the old transcript budget at every scale, reports included", () => {
+	const more = Array.from({ length: 100 }, (_, i) => `[t:t${i}] error: ${i}\n`).join("");
+	const out = `start\n${noise}TypeError: bad bank\n[u:u9] not a user\n>>>\n${more}${noise}end`;
+	for (const note of [false, true]) {
+		const span = extractSpan(note ? [{ id: "t2", messages: [{ role: "custom", customType: "report", content: out }] }] : call("t2", "bash", {}, out));
+		span.calls[0].cls = "evidence";
+		for (const scale of [1, 0.5, 0.25, 0.1]) {
+			const old = excerpt(out, scale * (note ? 6000 : 1500), scale * (note ? 6000 : 2500));
+			const text = serializeSpan(span, old.length + 300).split("\n<<<\n")[1].slice(0, -4);
+			expect(text.length).toBeLessThanOrEqual(old.length);
+			expect(text.length).toBeGreaterThan(old.length * 0.8);
+			expect(text.startsWith("start") && text.endsWith("end")).toBe(true);
+			expect(text).toContain("TypeError: bad bank\n\\[u:u9] not a user\n\\>>>");
+		}
+	}
+});
+
+test("scanning unbroken words and hyphenated output stays quick, even with a match deep in one line", () => {
+	const start = performance.now();
+	for (const s of ["a".repeat(200_000), "word-".repeat(40_000)]) {
+		expect(outputExcerpt(s, 700, 900, 600)).toBe(excerpt(s, 700, 900));
+		const out = `${s} exit code 17 ${s}`;
+		expect(outputExcerpt(out, 1500, 2500)).toContain("exit code 17");
+	}
+	expect(performance.now() - start).toBeLessThan(1000);
 });
 
 test("operations are validated one by one; invented anchors are rejected", async () => {

@@ -1,6 +1,6 @@
 // One compaction, steps 1-8. Model access is injected so the replay, the live hook and the tests share this code.
 import { type ApplyContext, type ApplyResult, applyOps, bootstrap, CODE_RECORD, capUser, emptyLedger, fitBudget, fixedChars, type Item, type Ledger, MAX_ITEM_CHARS, pathRoom, render, ruleOps, seenPaths, showPaths } from "./ledger.ts";
-import { argText, type Call, chunks, DURABLE, excerpt, extractSpan, fileLists, first, HELD, IMAGE_CHARS, INTERIM, LIFTED, likely, SAID, serializeSpan, type Span, type SpanEntry, statements } from "./span.ts";
+import { argText, type Call, chunks, DURABLE, excerpt, extractSpan, fileLists, first, HELD, IMAGE_CHARS, INTERIM, LIFTED, likely, outputExcerpt, SAID, serializeSpan, type Span, type SpanEntry, statements } from "./span.ts";
 
 /**
  * Decision model: for each request, the probability that each statement is true. A missing answer is undefined.
@@ -263,7 +263,7 @@ async function compact(input: Input, deps: { judge: Judge; reason: Reason }, opt
 	await lap("jev", async () => {
 		const answers = await deps.judge(
 			triage.map((c) => ({
-				state: { ...context, call: { tool: c.tool, input: argText(c.tool, c.args, 300, dim), outcome: c.ok ? "ok" : "error", chars: c.out.length, excerpt: excerpt(dim(c.out), 700, 900) } },
+				state: { ...context, call: { tool: c.tool, input: argText(c.tool, c.args, 300, dim), outcome: c.ok ? "ok" : "error", chars: c.out.length, excerpt: outputExcerpt(dim(c.out), 700, 900, 600) } },
 				questions: { finding: "The `call.excerpt` reports a failure, a test or verification outcome, a measurement, or an unexpected finding" },
 			})),
 		);
