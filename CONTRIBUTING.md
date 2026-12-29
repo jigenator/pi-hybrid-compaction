@@ -12,7 +12,7 @@ Work from the repository root. Use Bun 1.4.5 and Node 26.13.1 to match [lint CI]
 
 ## Fast loop
 
-After installation, run `bun run lint` and a focused check such as `bun test test/pipeline.test.ts -t 'middle lines'`. For all unit cases use `bun test test/pipeline.test.ts`. Neither runs the Pi session drills. For a single drill, use `NODE_PATH=$HOME/.bun/install/global/node_modules bun test/extension.drill.ts 'a manual compaction'`. Check the count: a nonmatching filter can run zero drills.
+After installation, run `bun run lint` and a focused check such as `bun test src/pipeline.test.ts -t 'middle lines'`. For all unit cases use `bun test src/pipeline.test.ts`. Neither runs the Pi session drills. For a single drill, use `NODE_PATH=$HOME/.bun/install/global/node_modules bun test/extension.drill.ts 'a manual compaction'`. Check the count: a nonmatching filter can run zero drills.
 
 ## Full validation sequence
 
@@ -24,7 +24,7 @@ Source: [package scripts](package.json), [typecheck inputs](tsconfig.json) and t
 | 2 | Root | `bun run lint` | Runs local and third-party lint code, no fixes | Oxlint defaults and [configured rules](.oxlintrc.json); warnings fail too |
 | 3 | Root | `bun run typecheck` | Global types above; `bunx` may fetch TypeScript 5.9; no emit | `src/*.ts`, `replay/*.ts` and the drill, not the unit file or live loader |
 | 4 | Root | `bun run test` | Prerequisites above; in-memory sessions, scripted providers, local subprocesses, no paid calls | Bun unit suite, then offline Pi drills only if units pass |
-| 5 | Root | `npm pack --dry-run` | npm; inspect the file list, no publish | Package manifest, license, README, changelog and `src/` only |
+| 5 | Root | `npm pack --dry-run` | npm; inspect the file list, no publish | Package manifest, license, README, changelog and `src/` **excluding tests** only |
 
 Report **passed**, **failed**, **skipped** or **not run** for each. A skipped prerequisite, zero matches or lint-only CI is not a full pass.
 

@@ -24,7 +24,7 @@ Follow the [module map](architecture.md#system-and-module-map). Import named cap
 
 Use lower-case capability names like `src/span.ts` and named verbs like `extractSpan`. Keep validation with the data it protects. Don't start a `utils`, `helpers` or `managers` collection. Put a new record reader beside the current reader, with a synthetic old record in the matching contract suite, not a standalone script that rewrites sessions.
 
-Keep tests in the explicit `test/` tree outside published `src/`: use `*.test.ts` for Bun discovery and an explicit script for host or live checks. Group new cases by capability; keep small synthetic fixtures with the tests. **Review:** verify the manifest runs the suite, the package dry run excludes fixtures, and a new script cannot accidentally run in the offline loop.
+Colocate `*.test.ts` units beside their subject in `src/`. Keep cross-functional drills and the separate paid loader in `test/`. The manifest excludes unit files from publication. Group new cases by capability; keep small synthetic fixtures with the tests. **Review:** verify the manifest runs the suite, the package dry run excludes fixtures, and a new script cannot accidentally run in the offline loop.
 
 ## Functions, APIs, and abstractions
 
@@ -50,7 +50,7 @@ Change the schema, reader and renderer together. Check the branch and validate t
 
 ## Tests
 
-Start at the lowest reproducing layer. In [pipeline.test.ts](../test/pipeline.test.ts), inject deterministic scores and replies and assert actual prompts, state and failures. Prefer an admission or abort signal over a sleep. Never mock the module under test. **Existing lint:** `no-module-mocking`, `no-fixed-sleep`, `no-conditional-expect`; they cannot establish that an assertion covers the right result.
+Start at the lowest reproducing layer. In [pipeline.test.ts](../src/pipeline.test.ts), inject deterministic scores and replies and assert actual prompts, state and failures. Prefer an admission or abort signal over a sleep. Never mock the module under test. **Existing lint:** `no-module-mocking`, `no-fixed-sleep`, `no-conditional-expect`; they cannot establish that an assertion covers the right result.
 
 Add a [session drill](../test/extension.drill.ts) for hook contracts, UI or persistence across compactions. Use isolated sessions and clean temporary resources even on failure. Reserve the [live loader](../test/live-load.mjs) for an approved end-to-end boundary check; it is not an offline fixture. **Review:** show a regression fails before and passes after when feasible, and report untested boundaries separately.
 
@@ -62,7 +62,7 @@ Regenerate `bun.lock` through Bun; don't edit generated resolutions by hand. Don
 
 ## Performance and growth
 
-Keep scans bounded and concurrency explicit. `outputExcerpt` can see unbroken 200,000-character inputs; the existing timing test is a regression signal, not a latency guarantee. `likely` limits live fact comparisons; `replay/held.ts` compares every fact with every chunk. Measure counts, peak memory, stage timings and unanswered requests on comparable synthetic workloads before adding a cache, worker or service. Paid measurements require separate approval.
+Keep scans bounded and concurrency explicit. `outputExcerpt` can see unbroken 200,000-character inputs; the CPU-time test budgets a second of process work, not runner wall time. `likely` limits live fact comparisons; `replay/held.ts` compares every fact with every chunk. Measure counts, peak memory, stage timings and unanswered requests on comparable synthetic workloads before adding a cache, worker or service. Paid measurements require separate approval.
 
 Non-legacy constraints can accumulate. The `SLOW` rationale in `ledger.ts` records a trigger: revisit folding only if constraints exceed a fifth of a real session's budget. **Review:** measure retained user rules and record size together; speed or smaller output alone cannot establish success.
 
