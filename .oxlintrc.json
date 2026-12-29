@@ -44,7 +44,6 @@
 		// Review casts at their boundaries rather than retrofitting 102 SAFETY markers.
 		"anti-slop/require-safety-comment-for-type-assertion": "off",
 
-		// The original promise is awaited later; guard against early rejection during triage.
-		"landmines/no-silent-catch": ["error", { "allow": { "src/pipeline.ts": 1 } }]
+		"landmines/no-silent-catch": "error"
 	}
 }

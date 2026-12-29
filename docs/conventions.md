@@ -40,7 +40,7 @@ Give each function one operation, explicit inputs and a clear result. `applyOps`
 
 Preserve a safe cause and operation context. Translate failures once at the adapter, not by logging at each layer. Use `HardFailure` kinds only for their [defined recovery paths](architecture.md#representative-flows); a permanent refusal is not a missing score. Report safe counts and reasons, not raw requests, scanner stderr, credentials or rejected operations. `findKeys` deliberately hides child output. **Existing checks:** refusal and outage tests; review provider messages for private text.
 
-Don't detach failing work. `compactSpan` aborts and drains judge requests. The single allowed early catch in `pipeline.ts` guards the still-awaited `reported` promise; do not raise its allowance to silence a new failure. **Existing checks:** landmines `no-silent-catch`, cancellation and late-refusal tests.
+Don't detach failing work. `compactSpan` aborts and drains judge requests. Observe statement scoring immediately, race the original promise before reasoning and propagate late rejection at repair. **Existing checks:** landmines `no-silent-catch`, cancellation and late-refusal tests.
 
 ## State, I/O, and migrations
 

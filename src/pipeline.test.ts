@@ -712,6 +712,18 @@ test("nothing asked of the decision model outlives its compaction, and a refusal
 	expect(paid).toBe(0);
 });
 
+test("a statement check that fails during reasoning propagates its original error at repair", async () => {
+	const pending = Promise.withResolvers<Awaited<ReturnType<Judge>>>();
+	const failure = new Error("statement scoring failed");
+	const delayed: Judge = (reqs) => reqs.some((r) => "durable" in r.questions) ? pending.promise : judge(reqs);
+	const reason: Reason = async () => {
+		pending.reject(failure);
+		return { text: JSON.stringify({ ops: SOME }) };
+	};
+	const report = { id: "a10", messages: [{ role: "assistant", content: [{ type: "text", text: "The river test failed because the bank offset was applied twice in src/water.ts." }] }] };
+	await expect(compactSpan({ entries: [...entries, report] }, { judge: delayed, reason }, { cwd: "/w" })).rejects.toBe(failure);
+});
+
 test("a reply that records nothing of the agent's work is a hard failure, whatever the size of the span", async () => {
 	await expect(compactSpan({ entries }, { judge, reason: reasonWith([]) }, { cwd: "/w" })).rejects.toThrow("recorded nothing of the span (0 operations, 0 failed validation)");
 	const refused = reasonWith([{ op: "add", kind: "done", text: "Published the package.", src: ["nowhere"] }]);
