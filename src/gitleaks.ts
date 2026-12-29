@@ -14,10 +14,10 @@ function lines(value: JsonValue | (JsonValue | undefined)[] | undefined, name = 
  * environment sets, and a "gitleaks:allow" in the text lets nothing through.
  * shortcut: a key inside base64 is not looked for, upgrade to blanking the encoded text when gitleaks reports where it stood.
  */
-export function findKeys(values: string | (JsonValue | undefined)[], signal?: AbortSignal, command = "gitleaks"): Promise<{ keys: string[]; rules: string[] }> {
+export function findKeys(values: string | (JsonValue | undefined)[], signal?: AbortSignal, command = "gitleaks") {
 	const env = { PATH: process.env.PATH, HOME: process.env.HOME };
 	const args = ["stdin", "--no-banner", "--log-level", "error", "--exit-code", "0", "--ignore-gitleaks-allow", "--max-decode-depth", "0", "--report-format", "json", "--report-path", "-"];
-	return new Promise((resolve, reject) => {
+	return new Promise<{ keys: string[]; rules: string[] }>((resolve, reject) => {
 		const child = execFile(command, args, { cwd: "/", env, signal, timeout: 30_000, killSignal: "SIGKILL", maxBuffer: 2 ** 28 }, (error, out) => {
 			if (error) return reject(new Error((error as NodeJS.ErrnoException).code === "ENOENT" ? "it is not installed" : "it failed or did not answer in time"));
 			try {

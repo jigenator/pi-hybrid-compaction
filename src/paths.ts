@@ -28,7 +28,7 @@ export const isPath = (p: JsonValue | undefined): p is string => isText(p) && p.
  * agent's calls and what they returned are read, after `redact`: cut out of its line, the value of `NAME=value` has
  * nothing before it that tells what it is.
  */
-export function seenPaths(cwd: string, prev: Ledger["paths"], calls: Pick<Call, "args" | "out" | "note">[], seq: number, redact: (text: string) => string = (s) => s, exists = (path: string) => onDisk(cwd, path)): NonNullable<Ledger["paths"]> {
+export function seenPaths(cwd: string, prev: Ledger["paths"], calls: Pick<Call, "args" | "out" | "note">[], seq: number, redact: (text: string) => string = (s) => s, exists = (path: string) => onDisk(cwd, path)) {
 	const listed = (p: string) => isPath(p) && redact(p) === p && !/^\/(?:dev|bin|proc)\//.test(p) && (/[^/]\.[A-Za-z]\w{0,9}$/.test(p) || exists(p));
 	const seen = new Map((prev ?? []).filter((p) => listed(p.path)).map((p) => [p.path, { ...p }]));
 	const secret = (name: string) => new RegExp(SECRET_NAME, "i").test(name);

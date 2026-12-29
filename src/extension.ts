@@ -20,7 +20,7 @@ const MAX_FAILURES = 3;
 const WAIT_MS = 3 * 60_000;
 const STOPPED_RETRY_MS = 30 * 60_000;
 const BRIDGED = ["antigravity"];
-const unserved = (m: { provider: string; api?: string; contextWindow: number }): string | undefined =>
+const unserved = (m: { provider: string; api?: string; contextWindow: number }) =>
 	BRIDGED.includes(m.provider) ? "is served by a bridge that hands its model only the start of a record"
 	: m.api === "pi-virtual" || !(m.contextWindow > 0) ? "is a virtual model or states no context window, and a record is sized by one model's window"
 	: undefined;
@@ -37,12 +37,12 @@ const pick = (ctx: ExtensionContext, named: string | undefined) => {
 const missing = (named: string | undefined) => `the model named in the hybridCompaction setting, ${named}, is not available`;
 type JevClient = NonNullable<NonNullable<Parameters<typeof jevJudge>[0]>["client"]>;
 
-function handOver(event: SessionBeforeCompactEvent): number {
+function handOver(event: SessionBeforeCompactEvent) {
 	let left = 0;
 	try {
 		const last: any = event.branchEntries.findLast((e) => e.type === "compaction");
 		const ledger = last?.fromHook === true && last.details?.hybrid != null ? last.details.ledger : undefined;
-		const names = (list: JsonValue | undefined): string[] => (Array.isArray(list) ? list.filter((p): p is string => isText(p) && (plainPath(p) || (left++, false))) : []);
+		const names = (list: JsonValue | undefined) => (Array.isArray(list) ? list.filter((p): p is string => isText(p) && (plainPath(p) || (left++, false))) : []);
 		for (const p of names(ledger?.modified)) event.preparation.fileOps.edited.add(p);
 		for (const p of names(ledger?.read)) event.preparation.fileOps.read.add(p);
 	} catch {}
@@ -80,7 +80,7 @@ export function install(pi: ExtensionAPI, deps: { client?: JevClient; gitleaks?:
 	};
 
 	type JudgeRef = { judge?: JevJudge };
-	async function answer(event: SessionBeforeCompactEvent, ctx: ExtensionContext, signal: AbortSignal, seen: JudgeRef = {}): Promise<SessionBeforeCompactResult | undefined> {
+	async function answer(event: SessionBeforeCompactEvent, ctx: ExtensionContext, signal: AbortSignal, seen: JudgeRef = {}) {
 		handed = undefined;
 		const cfg = config();
 		const native = event.reason === "manual" && nativeOnce;
@@ -198,7 +198,7 @@ export function install(pi: ExtensionAPI, deps: { client?: JevClient; gitleaks?:
 					...(usage && { usage }),
 					details: { format: FORMAT, ledger: r.ledger, hybrid: { model: name, reasoning: level, attempts: attempt, budgetChars, jev: { host: backendHost(backend), model: judge.model, requests: judge.requests, retried: judge.retried, unanswered: judge.unanswered }, stats: { ...s, rejected: s.rejected.length, demoted: s.demoted.length } } },
 				},
-			};
+			} satisfies SessionBeforeCompactResult;
 		}
 	}
 
@@ -259,7 +259,7 @@ export function install(pi: ExtensionAPI, deps: { client?: JevClient; gitleaks?:
 		if (failures) clear(ctx);
 	});
 
-	const describe = (ctx: ExtensionContext): [string, Level] => {
+	const describe: (ctx: ExtensionContext) => [string, Level] = (ctx) => {
 		try {
 			const cfg = config();
 			if (!cfg.enabled) return [`Hybrid compaction is off. It is turned on with "hybridCompaction": { "enabled": true } in settings.json, which a running session reads again at /reload.`, "info"];

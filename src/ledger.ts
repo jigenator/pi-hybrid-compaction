@@ -31,7 +31,7 @@ export interface Ledger {
 	lastSaid?: string;
 }
 
-export const emptyLedger = (): Ledger => ({ v: 1, seq: 0, nextId: 1, items: [], users: [], modified: [], read: [], retired: 0 });
+export const emptyLedger: () => Ledger = () => ({ v: 1, seq: 0, nextId: 1, items: [], users: [], modified: [], read: [], retired: 0 });
 
 export type Op =
 	| { op: "add"; kind: Kind; text: string; src: string[]; status?: Item["status"]; replaces?: string[] }
@@ -40,13 +40,13 @@ export type Op =
 	| { op: "drop"; id: string; reason: string; src?: string[] };
 
 /** Step 1, first run on a session compacted the old way: one item per bullet, no model call. */
-export function bootstrap(prose: string): Ledger {
+export function bootstrap(prose: string) {
 	const ledger = emptyLedger();
 	const list = (tag: string) => [...new Set([...prose.matchAll(new RegExp(`<${tag}>([\\s\\S]*?)</${tag}>`, "g"))].flatMap((m) => m[1].split("\n").map((l) => l.trim()).filter(Boolean)))];
 	ledger.modified = list("modified-files");
 	ledger.read = list("read-files");
 	const body = prose.replace(/<(read-files|modified-files)>[\s\S]*?<\/\1>/g, "").replace(/^<other-paths>\n\(named in [^\n]*\n(?:\S+\n)*<\/other-paths>$/gm, "");
-	const kindOf = (h: string): Kind =>
+	const kindOf = (h: string) =>
 		/goal|original request/i.test(h) ? "goal"
 		: /constraint|preference/i.test(h) ? "constraint"
 		: /decision/i.test(h) ? "decision"
@@ -77,7 +77,7 @@ export function bootstrap(prose: string): Ledger {
 
 const USER_CAP = 6000;
 /** Messages over 6,000 characters keep their head and tail here; the original stays in session history. */
-export const capUser = (text: string): string =>
+export const capUser = (text: string) =>
 	text.length <= USER_CAP ? text : `${first(text, 4000)}\n[… ${text.length - 5500} chars omitted; original in session history …]\n${last(text, 1500)}`;
 
 export const userLine = (u: { id: string; text: string; asked?: string }) => `${u.asked ? `(the agent asked, through a question tool: ${u.asked})\n` : ""}[u:${u.id}] ${capUser(u.text)}`;

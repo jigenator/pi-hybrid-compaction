@@ -7,7 +7,7 @@ export const judge = jevJudge({ concurrency: 32 });
 /** As live, what is shaped like a credential or an e-mail address is blanked on the way to Jev. */
 export const ask = scrubbed(judge);
 /** A fact counts as held when any chunk holds it. */
-export async function held(facts: string[], record: string): Promise<number[]> {
+export async function held(facts: string[], record: string) {
 	const parts = chunks(record);
 	const requests = facts.flatMap((fact) => parts.map((part) => ({ state: { fact: fact.slice(0, 1500), record: part }, questions: { held: HELD } })));
 	const answers = await ask(requests);

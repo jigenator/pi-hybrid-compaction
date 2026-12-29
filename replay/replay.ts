@@ -43,10 +43,10 @@ function modelOf(spec: string) {
 	if (!model) throw new Error(`model not found: ${spec}`);
 	return model;
 }
-function reasonWith(spec: string): Reason {
+function reasonWith(spec: string) {
 	const reasoning = spec.split("@")[1];
 	const model = modelOf(spec);
-	return async (systemPrompt, prompt) => {
+	const reason: Reason = async (systemPrompt, prompt) => {
 		const r = await retryAssistantCall(() => runtime.completeSimple(model, { systemPrompt, messages: [{ role: "user", content: [{ type: "text", text: prompt }], timestamp: Date.now() }] }, { reasoning, cacheRetention: "none", sessionId: session.sessionId } as any), { enabled: true, maxRetries: 3, baseDelayMs: 2000 }, undefined);
 		const text = r.content.filter((c: any) => c.type === "text").map((c: any) => c.text).join("");
 		lastReply.set(spec, text);
@@ -54,6 +54,7 @@ function reasonWith(spec: string): Reason {
 		lastThinking.set(spec, { reasoningTokens: r.usage?.reasoning, thinkingChars: r.content.reduce((n: number, c: any) => n + (c.type === "thinking" ? (c.thinking?.length ?? 0) : 0), 0) });
 		return { text, inputTokens: (r.usage?.input ?? 0) + (r.usage?.cacheRead ?? 0) + (r.usage?.cacheWrite ?? 0), outputTokens: r.usage?.output };
 	};
+	return reason;
 }
 
 const backend = backendFromEnvironment();

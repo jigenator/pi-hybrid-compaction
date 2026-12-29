@@ -6,7 +6,7 @@ import type { Span } from "./span.ts";
  * Fenced code is skipped and a table stays whole: a single row or a line of code means nothing on its own.
  * `redact` is applied to a message before it is split, so a credential spread over several lines is blanked whole.
  */
-export function statements(span: Span, redact: (text: string) => string = (s) => s): { id: string; text: string }[] {
+export function statements(span: Span, redact: (text: string) => string = (s) => s) {
 	const seen = new Set<string>();
 	const out: { id: string; text: string }[] = [];
 	for (const e of span.events) {
@@ -31,7 +31,7 @@ export function statements(span: Span, redact: (text: string) => string = (s) =>
  * Split text on line breaks into pieces small enough for Jev to find a fact in. Measured on 50 notes that were in a
  * record word for word: found in 20% of cases with 20,000-character pieces, 92% at 8,000 and 100% at 2,500.
  */
-export function chunks(text: string, size = 2_500): string[] {
+export function chunks(text: string, size = 2_500) {
 	const out: string[] = [];
 	let cur = "";
 	for (const line of text.split("\n")) {
@@ -48,7 +48,7 @@ export function chunks(text: string, size = 2_500): string[] {
  * The pieces most likely to hold a fact, by shared words, so the live check asks Jev about a few pieces and not all.
  * A paraphrase sharing no words with its piece is missed and counts as not held, which errs toward keeping the fact.
  */
-export function likely(fact: string, parts: string[], k = 5): number[] {
+export function likely(fact: string, parts: string[], k = 5) {
 	const words = [...new Set(fact.toLowerCase().match(/[\p{L}\p{N}]{4,}/gu) ?? [])];
 	return parts
 		.flatMap((p, i) => {

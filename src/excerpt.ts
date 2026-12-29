@@ -2,11 +2,11 @@ import type { JsonValue } from "pi-typesafe";
 import { isText } from "./guards.ts";
 
 /** The first or last `n` characters, never half of a two-unit character: some model APIs refuse a request that holds one. */
-export const first = (s: string, n: number): string => s.slice(0, n).replace(/[\uD800-\uDBFF]$/, "");
-export const last = (s: string, n: number): string => (n > 0 ? s.slice(-n).replace(/^[\uDC00-\uDFFF]/, "") : "");
+export const first = (s: string, n: number) => s.slice(0, n).replace(/[\uD800-\uDBFF]$/, "");
+export const last = (s: string, n: number) => (n > 0 ? s.slice(-n).replace(/^[\uDC00-\uDFFF]/, "") : "");
 
 const omitted = (n: number) => n ? `\n[… ${n} chars omitted …]\n` : "";
-export const excerpt = (s: string, head: number, tail: number): string =>
+export const excerpt = (s: string, head: number, tail: number) =>
 	s.length <= head + tail + 60 ? s : first(s, head) + omitted(s.length - head - tail) + last(s, tail);
 
 const failure = /\b(?:fail(?:s|ed|ing|ures?)?|fatal|panic(?:ked)?|traceback|assertion|\w{0,40}(?:errors?|exceptions?)|exit(?:ed)?(?: with)?(?:[ _-]?(?:code|status))?[:= ]{1,4}-?[1-9]\d{0,9})\b/gi;
@@ -14,7 +14,7 @@ const detail = /\b(?:warn(?:ings?)?|expected|received)\b/gi;
 const success = /\b(?:pass(?:ed)?|verified|succeeded)\b/gi;
 
 /** Jev can take 600 extra characters. In the transcript the middle comes out of the two ends, half from each. */
-export function outputExcerpt(s: string, head: number, tail: number, extra = 0): string {
+export function outputExcerpt(s: string, head: number, tail: number, extra = 0) {
 	const plain = excerpt(s, head, tail);
 	if (plain === s) return plain;
 	const room = extra || Math.min(1000, (head + tail) / 2);
@@ -58,7 +58,7 @@ export function outputExcerpt(s: string, head: number, tail: number, extra = 0):
 }
 
 /** The one argument that identifies a call, e.g. the command or the path. `redact` is applied before it is cut to `max`. */
-export function argText(tool: string, args: Record<string, JsonValue>, max: number, redact: (text: string) => string = (s) => s): string {
+export function argText(tool: string, args: Record<string, JsonValue>, max: number, redact: (text: string) => string = (s) => s) {
 	const main = args.command ?? args.path ?? args.code ?? args.query ?? args.url ?? args.task;
 	const s = isText(main) ? main : JSON.stringify(args);
 	return excerpt(redact(s.replace(/\s+/g, " ").trim()), max, 0).replace(/\n/g, " ");

@@ -46,7 +46,7 @@ export const IMAGE_CHARS = 4800;
 
 const INLINE_CHARS = 300;
 
-const textOf = (content: JsonValue | undefined): string =>
+const textOf = (content: JsonValue | undefined) =>
 	isText(content)
 		? content
 		: Array.isArray(content)
@@ -56,7 +56,7 @@ const textOf = (content: JsonValue | undefined): string =>
 			}).filter(Boolean).join("\n")
 			: "";
 
-function answers(details: any, shown: string, args: any): { text: string; asked: string } | undefined {
+function answers(details: any, shown: string, args: any) {
 	if (!Array.isArray(details?.answers) || details.cancelled !== false || !shown.startsWith(ANSWERED)) return;
 	if (shown !== envelope(details) || !askedSo(details.answers, args?.questions)) return;
 	const all: any[] = details.answers;
@@ -79,7 +79,7 @@ function answers(details: any, shown: string, args: any): { text: string; asked:
 
 const ANSWERED = "User has answered your questions:";
 
-function askedSo(all: any[], questions: JsonValue | undefined): boolean {
+function askedSo(all: any[], questions: JsonValue | undefined) {
 	if (!Array.isArray(questions) || !questions.length) return false;
 	const nl = (v: JsonValue | undefined) => (isText(v) ? v.replace(/\r\n/g, "\n").replace(/\r/g, "") : undefined);
 	return all.every((a) => {
@@ -93,7 +93,7 @@ function askedSo(all: any[], questions: JsonValue | undefined): boolean {
 	});
 }
 
-function envelope(details: any): string | undefined {
+function envelope(details: any) {
 	const all: any[] = details.answers;
 	const ok = (a: any) => Number.isSafeInteger(a?.questionIndex) && isText(a.question) && (a.kind === "multi" ? a.selected === undefined || (Array.isArray(a.selected) && a.selected.every(isText)) : ["option", "custom"].includes(a.kind) && (a.answer == null || isText(a.answer)));
 	if (!all.every(ok) || all.some((a, n) => n && a.questionIndex <= all[n - 1].questionIndex) || !all.every((a) => (a.preview == null || isText(a.preview)) && (a.notes == null || isText(a.notes)))) return;
@@ -109,7 +109,7 @@ const TYPED_NOTE = "Some answers were typed by the user instead of picked from y
 
 const GOAL_MARK = /<!-- pi-goal-(?:prompt|continuation):[^\s>]+ -->$/;
 const GOAL_OPEN = /Goal mode is active\. Complete this goal fully:|The active goal objective was updated\. |The user explicitly resumed the [\w-]+ goal\. |The active goal was waiting for an external event, and the user explicitly resumed it\. |Continue the active goal until it is complete:/;
-function goalPrompt(text: string): { user?: string; note: string } | undefined {
+function goalPrompt(text: string) {
 	if (!GOAL_MARK.test(text)) return;
 	const at = Math.max(0, text.search(GOAL_OPEN));
 	const user = text.slice(0, at).trim();
@@ -117,7 +117,7 @@ function goalPrompt(text: string): { user?: string; note: string } | undefined {
 }
 
 /** Project entries into a span. Only `userTools` can contribute user answers; `reportTypes` bypass triage as evidence. Outputs up to 300 characters go whole; triage would cost more than it saves. */
-export function extractSpan(entries: SpanEntry[], userTools: readonly string[] = [], reportTypes: readonly string[] = []): Span {
+export function extractSpan(entries: SpanEntry[], userTools: readonly string[] = [], reportTypes: readonly string[] = []) {
 	const span: Span = { events: [], users: [], calls: [], raw: new Map(), modified: [], read: [], images: 0 };
 	const pending = new Map<string, { tool: string; args: Record<string, JsonValue>; entry: string }>();
 	const addRaw = (id: string, text: string) => span.raw.set(id, (span.raw.get(id) ?? "") + text + "\n");
@@ -200,7 +200,7 @@ export function extractSpan(entries: SpanEntry[], userTools: readonly string[] =
  *
  * If the result would not fit `budgetChars`, every cap is scaled down together until it does.
  */
-export function serializeSpan(span: Span, budgetChars = 500_000): string {
+export function serializeSpan(span: Span, budgetChars = 500_000) {
 	const guard = (s: string) => s.replace(/^(?=\[[uant]:|<<<|>>>|<\/?(?:transcript|ledger)>)/gm, "\\");
 	const render = (scale: number) => {
 		const cap = (n: number) => Math.round(n * scale);

@@ -15,6 +15,7 @@
 		"landmines/no-github-scripts": "error",
 		"landmines/no-scripts-directory": "error",
 		"landmines/no-inline-hex-encoding": "error",
+		"landmines/no-explicit-return-types": "error",
 		"landmines/max-exports-per-module": "error",
 		"landmines/max-file-lines": "error",
 		"landmines/max-files-per-directory": "error",

@@ -15,8 +15,8 @@ import { pathRoom, render, showPaths } from "./render.ts";
 import { extractSpan, serializeSpan, type Call, type SpanEntry } from "./span.ts";
 import { statements } from "./statements.ts";
 
-const user = (id: string, text: string): SpanEntry => ({ id, messages: [{ role: "user", content: [{ type: "text", text }] }] });
-const call = (id: string, tool: string, args: Call["args"], out: string, isError = false): SpanEntry[] => [
+const user = (id: string, text: string) => ({ id, messages: [{ role: "user", content: [{ type: "text", text }] }] });
+const call = (id: string, tool: string, args: Call["args"], out: string, isError = false) => [
 	{ id: `a${id}`, messages: [{ role: "assistant", content: [{ type: "toolCall", id: `tc${id}`, name: tool, arguments: args }] }] },
 	{ id, messages: [{ role: "toolResult", toolCallId: `tc${id}`, toolName: tool, isError, content: [{ type: "text", text: out }] }] },
 ];
@@ -40,7 +40,7 @@ const judge: Judge = async (reqs) =>
 		return { finding: /FAIL/.test(JSON.stringify(state)) ? 0.95 : 0.05, said: said ? 0.9 : 0.1, lifted: lifted ? 0.9 : 0.1 };
 	});
 const SOME = [{ op: "add", kind: "state", text: "Tests run with bun test.", src: ["t2"] }];
-const reasonWith = (ops: unknown[]): Reason & { prompt?: string } => {
+const reasonWith = (ops: unknown[]) => {
 	const fn: Reason & { prompt?: string } = async (_system, prompt) => {
 		fn.prompt = prompt;
 		return { text: "```json\n" + JSON.stringify({ ops }) + "\n```" };
@@ -310,7 +310,7 @@ test("an add that names what it replaces removes it only when accepted, and only
 	expect(summary).toContain("this record was written at compaction 5");
 	expect(reason.prompt).toContain("[c1] #1 constraint: Provide pill lights at the sides.");
 
-	const full = { ...emptyLedger(), seq: 2, nextId: 100, items: Array.from({ length: 12 }, (_, n): Item => ({ id: `x${n}`, kind: "done", text: `work ${n}`, src: [], seq: 1 })) };
+	const full = { ...emptyLedger(), seq: 2, nextId: 100, items: Array.from({ length: 12 }, (_, n) => ({ id: `x${n}`, kind: "done", text: `work ${n}`, src: [], seq: 1 } satisfies Item)) };
 	const swept = applyOps(full, [{ op: "add", kind: "done", text: "All of it.", src: ["t1"], replaces: full.items.slice(0, 6).map((i) => i.id) }, ...full.items.slice(6).map((i) => ({ op: "drop", id: i.id, reason: "old" }))], { raw: new Map([["t1", ""]]), spanUsers: new Set() });
 	expect([swept.removed.size, full.items.map((i) => i.id), swept.rejected.map((r) => r.why)]).toEqual([10, ["x10", "x11", "x100"], ["one reply removes at most 10 items", "one reply removes at most 10 items"]]);
 });
@@ -323,7 +323,7 @@ test("a goal or constraint the user gave leaves or changes only when the user's 
 		{ id: "c2", kind: "constraint", text: "Use tabs for indentation.", src: ["u0"], seq: 1 },
 		{ id: "c3", kind: "constraint", text: "Never push to main.", src: ["u0"], seq: 1 },
 		{ id: "c4", kind: "constraint", text: "Hold the release until QA signs off.", src: ["u0"], seq: 2 },
-		...Array.from({ length: 11 }, (_, n): Item => ({ id: `x${n + 5}`, kind: "done", text: `work ${n}`, src: [], seq: 1 })),
+		...Array.from({ length: 11 }, (_, n) => ({ id: `x${n + 5}`, kind: "done", text: `work ${n}`, src: [], seq: 1 } satisfies Item)),
 	];
 	const span = [user("u1", "Scrap the tabs for indentation, spaces from now on. And add a changelog entry."), ...entries.slice(1)];
 	const run = (ops: unknown[], j: Judge = judge) => compactSpan({ ledger: prev, entries: span }, { judge: j, reason: reasonWith([...SOME, ...ops]) }, { cwd: "/w" });
@@ -593,7 +593,7 @@ test("items taken over from a summary Pi wrote are not the user's: they can be d
 	const second = await compactSpan({ ledger: first.ledger, entries: [user("u5", "Fix the river test first."), ...entries.slice(1)] }, { judge, reason: sourced }, { cwd: "/w" });
 	expect([second.stats.rejected, second.ledger.items.filter((i) => i.kind === "goal").map((i) => i.text)]).toEqual([[], ["Fix the river test first."]]);
 
-	const item = (id: string, kind: Kind, seq: number, legacy?: true): Item => ({ id, kind, text: `${id} ${"x".repeat(80)}`, src: [], seq, ...(legacy && { legacy }) });
+	const item = (id: string, kind: Kind, seq: number, legacy?: true) => ({ id, kind, text: `${id} ${"x".repeat(80)}`, src: [], seq, ...(legacy && { legacy }) } satisfies Item);
 	const old = { ...emptyLedger(), seq: 9, items: [item("g1", "goal", 0, true), item("c2", "constraint", 0, true), item("o3", "open", 0, true), item("x4", "done", 0, true), item("c5", "constraint", 1), item("x6", "done", 1), item("x7", "done", 7)] };
 	expect(fitBudget(structuredClone(old), 0)).toEqual(["x4", "x6", "c2", "o3", "x7"]);
 	old.items.push(item("g8", "goal", 9));
@@ -859,9 +859,9 @@ test("a durable agent statement the record does not hold is appended word for wo
 
 test("the record is fitted before it is checked, so no statement rests on an item about to leave", async () => {
 	const said = "The river test failed because the bank offset was applied twice in src/water.ts.";
-	const report = (id: string, text: string): SpanEntry => ({ id, messages: [{ role: "assistant", content: [{ type: "text", text }] }] });
+	const report = (id: string, text: string) => ({ id, messages: [{ role: "assistant", content: [{ type: "text", text }] }] });
 	const holds: Judge = async (reqs) => reqs.map((r) => ({ finding: 0.05, durable: 0.9, interim: 0.1, held: /bank offset/.test(String((r.state as any).record)) ? 0.9 : 0.1 }));
-	const later = Array.from({ length: 6 }, (_, n): Item => ({ id: `x${n + 2}`, kind: "done", text: `Later work ${n}: ${"a detail of it, ".repeat(10)}`, src: [], seq: 2 }));
+	const later = Array.from({ length: 6 }, (_, n) => ({ id: `x${n + 2}`, kind: "done", text: `Later work ${n}: ${"a detail of it, ".repeat(10)}`, src: [], seq: 2 } satisfies Item));
 	const prev = { ...emptyLedger(), seq: 2, nextId: 8, items: [{ id: "x1", kind: "done" as Kind, text: "Found the cause: the bank offset was applied twice.", src: [], seq: 1 }, ...later], users: [{ id: "u0", text: `The task. ${"Details of it. ".repeat(60)}`, seq: 1 }] };
 	const span = [...entries, report("a10", said)];
 	const roomy = await compactSpan({ ledger: prev, entries: span }, { judge: holds, reason: reasonWith(SOME) }, { cwd: "/w" });
@@ -955,7 +955,7 @@ test("old prose summaries convert once; their file lists stay lists", () => {
 });
 
 test("an over-budget record loses its oldest material first, never the current compaction's", () => {
-	const item = (id: string, kind: Kind, seq: number): Item => ({ id, kind, text: `${id} ${"x".repeat(200)}`, src: [], seq });
+	const item = (id: string, kind: Kind, seq: number) => ({ id, kind, text: `${id} ${"x".repeat(200)}`, src: [], seq } satisfies Item);
 	const ledger = { ...emptyLedger(), seq: 9 };
 	ledger.items = [item("d1", "decision", 1), item("x1", "done", 1), item("a1", "note", 1), item("v1", "evidence", 1), item("s1", "state", 1), item("a2", "note", 2), item("x2", "done", 2), item("x8", "done", 8), item("a9", "note", 9), item("c1", "constraint", 1)];
 	ledger.users = [{ id: "u1", text: `the task ${"t".repeat(400)}`, seq: 1 }, { id: "u2", text: "m".repeat(400), seq: 1 }, { id: "u3", text: "n".repeat(400), seq: 2 }, { id: "u4", text: "latest", seq: 9 }];
@@ -1000,7 +1000,7 @@ test("evidence rewritten without a word on its status is unchecked again", () =>
 });
 
 test("when what cannot leave fills the budget, the newest older items stay and the oldest go", () => {
-	const item = (id: string, kind: Kind, seq: number, chars = 200): Item => ({ id, kind, text: `${id} ${"x".repeat(chars)}`, src: [], seq });
+	const item = (id: string, kind: Kind, seq: number, chars = 200) => ({ id, kind, text: `${id} ${"x".repeat(chars)}`, src: [], seq } satisfies Item);
 	const ledger: Ledger = { ...emptyLedger(), seq: 9 };
 	ledger.items = [item("c1", "constraint", 1, 3000), ...Array.from({ length: 8 }, (_, n) => item(`x${n + 1}`, "done", n + 1)), item("d9", "decision", 2), item("s9", "state", 9)];
 	const fixed = render({ ...ledger, items: ledger.items.filter((i) => i.id === "c1" || i.id === "s9") }).length;

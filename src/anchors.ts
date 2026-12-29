@@ -2,7 +2,7 @@ export const ORIGIN = /\b[a-z][\w+.-]{0,30}:\/\/(?:\[[\w:.%-]*\]|[^\s/?#)>[\]"'`
 export const origin = (url: string) => url.match(new RegExp(ORIGIN.source, "i"))?.[0].replace(/[.,;:]+$/, "").toLowerCase();
 
 /** Literal values a model must not invent: URLs, file paths, commit-like hashes. */
-export function anchors(text: string): string[] {
+export function anchors(text: string) {
 	const found = new Set<string>();
 	for (const m of text.matchAll(/https?:\/\/(?:\[[\w:.%-]*\]|[^\s)>[\]"'`])*/gi)) found.add(m[0].replace(/[.,;:]+$/, ""));
 	const rest = text.replace(/https?:\/\/\S+/gi, " ");
