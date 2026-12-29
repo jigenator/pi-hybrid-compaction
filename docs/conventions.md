@@ -58,13 +58,13 @@ Add a [session drill](../test/extension.drill.ts) for hook contracts, UI or pers
 
 Prefer the platform, then an installed library, before adding a dependency. Require a concrete missing capability and check runtime support, license, network access, file reads and install scripts. Pi supplies its own peers; lint plugins are development code, never runtime imports. Keep Oxlint and its direct plugin API pinned together. For a vendor refresh follow the [upstream record](../tools/oxlint/anti-slop/UPSTREAM.md), retain notices and review any new rule before enabling it.
 
-Regenerate `bun.lock` through Bun; don't edit generated resolutions by hand. Don't commit replay output, sessions or `.pi/` state. Preserve comments that explain trade-offs; don't introduce a formatter or broad lint suppressions to make a local change. **Checks:** inspect the lockfile diff, run the [validation sequence](../CONTRIBUTING.md#full-validation-sequence) and review package contents.
+Regenerate `bun.lock` through Bun; don't edit generated resolutions by hand. Don't commit replay output, sessions or `.pi/` state. Keep caller contracts in exported TSDoc and trade-offs in the indexed decisions. Use `WARNING:` only for recurring hazards and `SAFETY:` for a specific assertion invariant. Do not introduce a formatter or lint suppressions. **Checks:** inspect the lockfile diff, run the [validation sequence](../CONTRIBUTING.md#full-validation-sequence) and review package contents.
 
 ## Performance and growth
 
 Keep scans bounded and concurrency explicit. `outputExcerpt` can see unbroken 200,000-character inputs; the CPU-time test budgets a second of process work, not runner wall time. `likely` limits live fact comparisons; `replay/held.ts` compares every fact with every chunk. Measure counts, peak memory, stage timings and unanswered requests on comparable synthetic workloads before adding a cache, worker or service. Paid measurements require separate approval.
 
-Non-legacy constraints can accumulate. The `SLOW` rationale in `ledger.ts` records a trigger: revisit folding only if constraints exceed a fifth of a real session's budget. **Review:** measure retained user rules and record size together; speed or smaller output alone cannot establish success.
+Non-legacy constraints can accumulate. The [retention decision](decisions/retention.md) records a trigger: revisit folding only if constraints exceed a fifth of a real session's budget. **Review:** measure retained user rules and record size together; speed or smaller output alone cannot establish success.
 
 ## Adoption gaps
 

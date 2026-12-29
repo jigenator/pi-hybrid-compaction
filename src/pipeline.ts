@@ -1,4 +1,3 @@
-// One compaction, steps 1-8. Model access is injected so the replay, the live hook and the tests share this code.
 import { type ApplyContext, type ApplyResult, applyOps, bootstrap, CODE_RECORD, capUser, emptyLedger, fitBudget, fixedChars, type Item, type Ledger, MAX_ITEM_CHARS, pathRoom, render, ruleOps, seenPaths, showPaths } from "./ledger.ts";
 import { argText, type Call, chunks, DURABLE, excerpt, extractSpan, fileLists, first, HELD, IMAGE_CHARS, INTERIM, LIFTED, likely, outputExcerpt, SAID, serializeSpan, type Span, type SpanEntry, statements } from "./span.ts";
 
@@ -47,19 +46,10 @@ export interface Options {
 export const DEFAULTS: Omit<Options, "cwd"> = { budgetChars: 160_000, transcriptChars: 500_000, evidenceAt: 0.6, heldAt: 0.7, durableAt: 0.6, interimAt: 0.9, saidAt: 0.6, liftAt: 0.5, userTools: ["ask_user_question"], reportTypes: ["subagent-notify"] };
 /** The item text a compaction is asked for unless its span is short. */
 export const MIN_TARGET = 2_000;
-/**
- * Share of the budget one compaction's notes may take. The record is fitted to the budget less this room before the
- * notes are written, so nothing is removed after the check that decided which statements needed one. Over 78 replayed
- * compactions the notes of one took 1,950 characters at the median and 14,050 at most, against 15,000 here: the cap
- * is for a reply that records little, or for "held?" answers that do not arrive.
- */
 const NOTE_SHARE = 1 / 8;
-/** A note's line beyond its text: id, compaction number, source id, line break. And the heading the first note brings. */
 const NOTE_OVERHEAD = 40;
 const NOTES_HEADING = 120;
-/** At this probability the record likely holds a statement in other words: its note is the first to go when a compaction would gain nothing. */
 const LIKELY_HELD = 0.5;
-/** Most text of user messages sent with one "did the user say this?" question; Jev takes 65,536 bytes a request. */
 const SAID_CHARS = 20_000;
 
 export interface Stats {
@@ -122,8 +112,6 @@ export class HardFailure extends Error {
 
 const SYSTEM = `You maintain the working memory of a coding agent. Older history is about to be removed from the agent's context; the ledger is what it will have left. You never rewrite the ledger: you reply with one JSON object {"ops":[...]} holding only the operations that change it, and nothing else.`;
 
-// Try any change to this text on one saved compaction point before a replay: rewording the note rule without
-// "leave notes alone" made one model drop all 85 notes in a ledger, where either wording with it dropped none.
 const RULES = `Write operations that bring the ledger up to date with the transcript.
 
 Kinds:
@@ -165,7 +153,6 @@ export async function durableStatements(span: Span, judge: Judge, opt: Pick<Opti
 	]);
 	let n = said.length;
 	const kept = said.flatMap((s, i) => {
-		// A missing answer keeps the sentence and drops the line: when Jev is down nothing is appended.
 		const text = parts[i].filter(() => (answers[n++]?.interim ?? 0) < opt.interimAt).join(" ");
 		return (answers[i]?.durable ?? 0) >= opt.durableAt && text.length >= 40 ? [{ id: s.id, text }] : [];
 	});
@@ -192,15 +179,8 @@ export function parseOps(text: string): unknown[] {
 export type Input = { ledger?: Ledger; previousSummary?: string; entries: SpanEntry[]; files?: { modified: string[]; read: string[] } };
 
 export async function compactSpan(input: Input, deps: { judge: Judge; reason: Reason }, options: Partial<Options> & { cwd: string }): Promise<Result> {
-	// However this ends, nothing it asked the decision model is left running: the agent's statements are judged beside
-	// the steps that follow, and a failure in one of those would otherwise leave that work going into the next attempt.
 	const over = new AbortController();
 	const sent: Promise<unknown>[] = [];
-	/**
-	 * A refusal Jev will repeat, once met: no more is sent, and it is what the compaction fails with. Met in the
-	 * background while the reasoning model's reply turned out unusable, it was otherwise hidden behind that reply's
-	 * error, and a second attempt was paid for that the refusal would stop.
-	 */
 	let refused: unknown;
 	const judge: Judge & { refusal?: unknown } = (requests) => {
 		if (refused) return Promise.reject(refused);
@@ -212,7 +192,6 @@ export async function compactSpan(input: Input, deps: { judge: Judge; reason: Re
 		over.abort();
 		await Promise.all(sent);
 	};
-	// A refusal the judge met in any of its batches, as soon as it met it, not when that batch has drained.
 	Object.defineProperty(judge, "refusal", { get: () => refused ?? (deps.judge as { refusal?: unknown }).refusal });
 	try {
 		return await compact(input, { ...deps, judge }, options);
@@ -238,13 +217,11 @@ async function compact(input: Input, deps: { judge: Judge; reason: Reason }, opt
 		}
 	};
 
-	// Steps 1-2: previous memory enters exactly once, either as a ledger or converted from old prose.
 	const { ledger, span } = await lap("extract", () => {
 		const ledger: Ledger = input.ledger ? structuredClone(input.ledger) : input.previousSummary ? bootstrap(input.previousSummary) : emptyLedger();
 		ledger.seq++;
 		return { ledger, span: extractSpan(input.entries, opt.userTools, opt.reportTypes) };
 	});
-	// What the final gate holds the result to: every earlier item as it stood, and every file already listed as changed.
 	const before = new Map(ledger.items.map((i) => [i.id, JSON.stringify(i)]));
 	const filesBefore = fileLists(opt.cwd, ledger, { modified: [], read: [] }).modified;
 	const lastReport = span.events.findLast((e) => e.t === "assistant");
@@ -254,10 +231,8 @@ async function compact(input: Input, deps: { judge: Judge; reason: Reason }, opt
 		latest_report: excerpt(dim(lastReport && lastReport.t !== "call" ? lastReport.text : ""), 300, 600),
 	};
 
-	// Step 3: triage tool calls. A missing answer leaves the call as one line.
-	// The agent's own statements are judged at the same time but only needed in step 7, so they do not hold up step 5.
 	const reported = durableStatements(span, deps.judge, opt);
-	reported.catch(() => {}); // awaited in step 7; a failure before then must not go unhandled
+	reported.catch(() => {});
 	const triage = span.calls.filter((c) => c.cls === "routine");
 	let jevMissing = 0;
 	await lap("jev", async () => {
@@ -271,29 +246,19 @@ async function compact(input: Input, deps: { judge: Judge; reason: Reason }, opt
 			const a = answers[n];
 			if (a?.finding === undefined) return void jevMissing++;
 			c.finding = a.finding;
-			// The verdict only decides how much of the output the reasoning model reads; every call keeps its line.
 			if (a.finding >= opt.evidenceAt) c.cls = "evidence";
 		});
 	});
 	opt.signal?.throwIfAborted();
-	// A refusal that will not clear, if those statements have met one by now, is not left for after the reasoning model is paid.
 	await Promise.race([reported, undefined]);
 	const refusal = (deps.judge as { refusal?: unknown }).refusal;
 	if (refusal) throw refusal;
 
-	// Step 5: the reasoning model writes only what changed.
-	// Nothing here asks it to drop old items: an earlier version listed items a decision model scored as no longer
-	// needed, and the reasoning models dropped records of finished work on that advice. Old material leaves in step 7.
 	const transcript = serializeSpan(span, opt.transcriptChars);
-	// shortcut: a span too large for the model is an error, upgrade to compacting it in two passes when a real session hits this.
 	if (transcript.length > opt.transcriptChars) throw new HardFailure(`the span is ${transcript.length} characters after reduction, more than the reasoning model can take (${opt.transcriptChars})`);
-	// Without a size to aim for, one model wrote 1,500 characters about a span and another 28,000. On the session this was
-	// tuned on, Pi's own summaries grew by 4% to 8% of the transcript per compaction when they grew. An eighth of the budget
-	// as the ceiling leaves room for eight compactions before the oldest material starts to leave. A short span is asked
-	// for at most a quarter of its own length, or its record could not come out smaller than the span.
 	const targetChars = Math.max(500, Math.round(Math.min(Math.max(transcript.length * 0.05, Math.min(MIN_TARGET, transcript.length / 4)), opt.budgetChars / 8) / 500) * 500);
 	const prompt = [
-		RULES, // stated before and after the transcript: one model lost the citation rule when it came only at the end
+		RULES,
 		`<ledger>\n${ledger.items.map(itemLine).join("\n") || "(empty)"}\n</ledger>`,
 		`<transcript>\n${transcript}\n</transcript>`,
 		RULES,
@@ -304,38 +269,26 @@ async function compact(input: Input, deps: { judge: Judge; reason: Reason }, opt
 	opt.signal?.throwIfAborted();
 	const ops = parseOps(reply.text);
 
-	// Step 6: validate each operation and apply it; untouched items are not rewritten.
-	// First the operations that speak for the user: a second model reads each beside the user messages it cites, with
-	// what the agent had just said, since "yes, do that" says nothing without it.
 	const ctx: ApplyContext = { raw: span.raw, spanUsers: new Set(span.users.map((u) => u.id)) };
 	const userText = new Map([...ledger.users, ...span.users].map((u) => [u.id, u.text]));
 	const answered = new Map(ledger.users.map((u) => [u.id, u.agent ?? ""]));
 	let lastSaid = ledger.lastSaid ?? "";
 	for (const e of span.events) {
 		if (e.t === "assistant") lastSaid = excerpt(dim(e.text), 0, 600);
-		// What a question tool's answers answer is the question, not the agent's last message.
 		else if (e.t === "user") answered.set(e.id, e.asked ?? lastSaid);
 	}
-	// Every operation is read against the ledger as it stood before the reply, here and in `applyOps`. A check with no
-	// user message to read is not asked: its answer is no.
 	const checks = ruleOps(ledger, ops, ctx);
-	// A rule that redaction changes is not judged: where the user wrote one address and the operation another, Jev would
-	// see "[e-mail address removed]" in both and a yes would cover the one the user never gave. Such an operation is not
-	// the user's, and lifts nothing: the rule it would remove stays.
 	const hidden = (t: string) => dim(t) !== t;
 	const rules = checks.filter((r) => r.users.length && !hidden(r.lifts ? r.lifts.text : r.op.text));
 	const said = new Set<unknown>();
 	const lifted = new Map<unknown, Set<string>>();
-	let liftsJudged = 0; // favourable answers, counted as `lifts` counts questions
+	let liftsJudged = 0;
 	await lap("verify", async () => {
 		const answers = await deps.judge(
 			rules.map((r) => {
 				const said = r.users.map((id) => ({ agent: answered.get(id) ?? "", user: capUser(dim(userText.get(id) ?? "")) }));
-				// The first is where an item began; a lift is said by the newest.
 				while (said.length > 1 && JSON.stringify(said).length > SAID_CHARS) said.splice(r.lifts ? 0 : 1, 1);
 				const questions: Record<string, string> = r.lifts ? { lifted: LIFTED } : { said: SAID };
-				// The whole text the operation would store: `ruleOps` has put it on one line and passes none too long to keep.
-				// The user's other rules, redacted and then cut: 300 characters each, 3,000 in all.
 				let room = 3000;
 				const others = (r.others ?? []).map((t) => first(dim(t), 300)).filter((t) => (room -= t.length) >= 0);
 				return { state: r.lifts ? { rule: r.lifts.text, others, said } : { rule: dim(r.op.text), said }, questions };
@@ -343,8 +296,6 @@ async function compact(input: Input, deps: { judge: Judge; reason: Reason }, opt
 		);
 		rules.forEach((r, n) => {
 			const p = r.lifts ? answers[n]?.lifted : answers[n]?.said;
-			// Unanswered counts as not said and not lifted: nothing becomes the user's instruction, and none of the user's
-			// instructions leaves, unchecked.
 			if (p === undefined) jevMissing++;
 			else if (r.lifts) {
 				if (p >= opt.liftAt) {
@@ -357,20 +308,14 @@ async function compact(input: Input, deps: { judge: Judge; reason: Reason }, opt
 	const applied: ApplyResult = await lap("apply", () => applyOps(ledger, ops, { ...ctx, said, lifted }));
 	const refused = ops.length - applied.applied;
 	if (ops.length >= 4 && refused > ops.length / 2) throw new HardFailure(`${refused} of ${ops.length} operations failed validation (${[...new Set(applied.rejected.map((r) => r.why))].slice(0, 3).join("; ")})`, "reply");
-	// A reply that writes nothing would let the agent's work in this span leave context with only the user's messages
-	// and the notes recorded, and the notes only if Jev answered. Whether one item or twenty were due is not judged here.
 	if (!applied.touched.size && span.events.some((e) => e.t === "assistant" || (e.t === "call" && !e.call.note)))
 		throw new HardFailure(`the reasoning model's reply recorded nothing of the span (${ops.length} operations, ${refused} failed validation)`, "reply");
 	ledger.users.push(...span.users.map((u) => ({ ...u, seq: ledger.seq, ...(answered.get(u.id) && { agent: answered.get(u.id) }) })));
 	Object.assign(ledger, fileLists(opt.cwd, ledger, { modified: [...(input.files?.modified ?? []), ...span.modified], read: [...(input.files?.read ?? []), ...span.read] }));
 	ledger.paths = seenPaths(opt.cwd, ledger.paths, span.calls, ledger.seq, dim);
-	ledger.pathsShown = 0; // until the rest of the record is settled
+	ledger.pathsShown = 0;
 	ledger.lastSaid = lastSaid;
 
-	// Step 7: fit the budget, then let a second model check the first one's work against what is left. The agent's
-	// own durable statements are repaired: one the record does not hold is appended as it was said. The fit comes
-	// first and leaves room for those notes, so the item that held a statement cannot be retired after the check.
-	// Measured as Pi measures context: an image counts for what it costs there, not for its placeholder.
 	const replaced = (input.ledger ? render(input.ledger).length : (input.previousSummary?.length ?? 0)) + [...span.raw.values()].reduce((n, t) => n + t.length, 0) + span.images * IMAGE_CHARS;
 	let repaired = 0;
 	let notesCut = 0;
@@ -383,23 +328,17 @@ async function compact(input: Input, deps: { judge: Judge; reason: Reason }, opt
 		({ kept: durable, asked: durableAsked } = judged);
 		const noteRoom = Math.min(opt.budgetChars * NOTE_SHARE, durable.reduce((n, s) => n + s.text.length + NOTE_OVERHEAD, durable.length ? NOTES_HEADING : 0));
 		retired = fitBudget(ledger, opt.budgetChars - noteRoom, pathRoom(ledger, opt.budgetChars));
-		// Each statement is checked against the pieces of the ledger likeliest to hold it.
 		const parts = chunks(ledger.items.map((i) => i.text).join("\n"));
 		const asks = durable.flatMap((s, n) => likely(s.text, parts, 8).map((part) => ({ n, fact: s.text, part })));
 		heldAsked = asks.length;
 		const answers = await deps.judge(asks.map((a) => ({ state: { fact: a.fact, record: parts[a.part] }, questions: { held: HELD } })));
 		jevMissing += judged.missing + answers.filter((a) => a?.held === undefined).length;
-		// A missing answer counts as not held: when in doubt the statement is kept.
 		const best = new Map(durable.map((s, n) => [s, Math.max(0, ...asks.flatMap((a, k) => (a.n === n ? [answers[k]?.held ?? 0] : [])))]));
 		const unheld = durable.filter((s) => best.get(s)! < opt.heldAt);
-		// When they will not all fit, those the record does not hold in any words come first, and of them the newest stay: the agent's last report is where the work resumes. One too long
-		// for the room that is left takes none of it from the shorter ones before it. A record that what never leaves
-		// has already put over its size gets these notes all the same: they are this compaction's own.
 		const spare: Item[] = [];
 		let room = noteRoom - NOTES_HEADING;
 		const byNeed = unheld.toReversed().sort((a, b) => Number(best.get(a)! >= LIKELY_HELD) - Number(best.get(b)! >= LIKELY_HELD));
 		const fits = new Set(byNeed.filter((s) => s.text.length + NOTE_OVERHEAD <= room && (room -= s.text.length + NOTE_OVERHEAD) >= 0));
-		// Those beyond three quarters of the most notes may take, the oldest of them, may leave again below.
 		let sure = opt.budgetChars * NOTE_SHARE * 0.75 - NOTES_HEADING;
 		const extra = new Set([...fits].filter((s) => (sure -= s.text.length + NOTE_OVERHEAD) < 0));
 		for (const s of unheld) {
@@ -407,7 +346,6 @@ async function compact(input: Input, deps: { judge: Judge; reason: Reason }, opt
 				notesCut++;
 				continue;
 			}
-			// A table keeps its rows on their own lines. Each opens with "|", so none can pass for a heading or a quoted message.
 			const item: Item = { id: `a${ledger.nextId++}`, kind: "note", text: s.text, src: [s.id], seq: ledger.seq };
 			ledger.items.push(item);
 			applied.touched.add(item.id);
@@ -415,8 +353,6 @@ async function compact(input: Input, deps: { judge: Judge; reason: Reason }, opt
 			if (best.get(s)! >= LIKELY_HELD) spare.push(item);
 			else if (extra.has(s)) spare.unshift(item);
 		}
-		// A statement the record likely holds in other words is not worth a compaction that would gain nothing, nor are
-		// notes beyond the share they had when the budget was three quarters of what it is: a short session compacted then.
 		while (spare.length && render(ledger).length >= replaced) {
 			ledger.items.splice(ledger.items.indexOf(spare.pop()!), 1);
 			repaired--;
@@ -427,11 +363,9 @@ async function compact(input: Input, deps: { judge: Judge; reason: Reason }, opt
 	});
 	opt.signal?.throwIfAborted();
 
-	// Step 8: render, and run the final gate against what was recorded before any model ran.
 	const summary = await lap("render", () => {
 		const summary = render(ledger);
 		const live = new Map(ledger.items.map((i) => [i.id, i]));
-		// Every earlier item is still exactly as it stood, or an applied operation changed it, or it left for a counted reason.
 		for (const [id, json] of before) {
 			const item = live.get(id);
 			if (!item && !applied.removed.has(id) && !retired.includes(id)) throw new HardFailure(`item ${id} left the record without an operation`);
@@ -458,8 +392,6 @@ async function compact(input: Input, deps: { judge: Judge; reason: Reason }, opt
 			jevMissing,
 			promptChars: prompt.length,
 			targetChars,
-			// What the reasoning model wrote: not the notes, nor code's records of changes to the user's rules, nor the text
-			// of an item it only closed.
 			writtenChars: ledger.items.filter((i) => applied.touched.has(i.id) && i.kind !== "note" && !CODE_RECORD.test(i.text) && (!before.has(i.id) || JSON.parse(before.get(i.id)!).text !== i.text)).reduce((n, i) => n + i.text.length, 0),
 			inputTokens: reply.inputTokens,
 			outputTokens: reply.outputTokens,
@@ -468,7 +400,7 @@ async function compact(input: Input, deps: { judge: Judge; reason: Reason }, opt
 			rejected: applied.rejected,
 			rules: rules.filter((r) => !r.lifts).length,
 			demoted: applied.demoted,
-			lifts: rules.filter((r) => r.lifts).length, // the checks asked of the judge (one too large to send, or held back by a breaker, is left unanswered)
+			lifts: rules.filter((r) => r.lifts).length,
 			lifted: liftsJudged,
 			miscited: applied.miscited,
 			unanchored: applied.unanchored,

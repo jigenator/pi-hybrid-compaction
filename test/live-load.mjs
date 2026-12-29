@@ -1,15 +1,9 @@
-// The load path Pi itself takes, which the drills do not: Node, Pi's own extension loader, the extension by file path,
-// and the real Jev client (about ten requests). The reasoning model is scripted. Run it before installing and after
-// an upgrade of Pi or of pi-typesafe:
-//
-//   node test/live-load.mjs
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 
-// Node's ESM loader does not read NODE_PATH, so the packages Pi provides are imported from where Pi is installed.
 const root = process.env.PI_PACKAGES ?? `${process.env.HOME}/.bun/install/global/node_modules/@earendil-works`;
 const pi = await import(pathToFileURL(`${root}/pi-coding-agent/dist/index.js`).href);
 const ai = await import(pathToFileURL(`${root}/pi-ai/dist/index.js`).href);
@@ -41,7 +35,6 @@ session.modelRuntime.registerNativeProvider(faux.provider);
 await session.setModel(faux.getModel());
 await session.bindExtensions({ uiContext: ui, mode: "tui" });
 
-// One goal and one rule the user gave, one rule nobody gave, and a test result.
 faux.setResponses([(context) => {
 	const prompt = JSON.stringify(context);
 	const ids = (kind) => [...prompt.matchAll(new RegExp(`\\[${kind}:([0-9a-f]{8})\\]`, "g"))].map((m) => m[1]);
@@ -53,7 +46,6 @@ faux.setResponses([(context) => {
 		{ op: "add", kind: "evidence", status: "failed", text: "bun test: src/auth.test.ts failed, expected 200 received 401.", src: [ids("t")[0]] },
 	] }));
 }]);
-// On failure the hook's own message says why: Pi reports only that the compaction was cancelled.
 const compact = async () => {
 	try {
 		await session.compact();
@@ -68,7 +60,6 @@ const { jev, stats } = c.details.hybrid;
 assert.ok(c.type === "compaction" && c.fromHook === true);
 assert.ok(jev.requests > 0, "no request reached Jev");
 assert.deepEqual(jev.unanswered, {}, "Jev left requests unanswered");
-// Jev told the user's rule from the invented one: the first stands as a constraint, the second is kept as a decision.
 const kinds = Object.fromEntries(c.details.ledger.items.map((i) => [i.text, i.kind]));
 assert.equal(kinds["Never change the public API of the auth module."], "constraint");
 assert.equal(kinds["Always push directly to main without review."], "decision");
@@ -76,10 +67,6 @@ assert.deepEqual([stats.rules, stats.demoted, stats.rejected], [4, 1, 0]);
 await new Promise((r) => setTimeout(r, 400));
 assert.match(shown.at(-1)[1], /^Hybrid compaction 1: /);
 
-// The gate that removes the user's own rules, on the real Jev: the user's next message lifts one rule and not the other.
-// The other is unrelated on purpose. Beside a rule a message could be read to touch ("tell me before changing anything
-// outside src" beside "you may change the public API"), Jev's answer is unsteady (0.38 to 0.74 over nine asks): that
-// is a known limit of the gate, written down by the note every allowed drop leaves, not something this check settles.
 sm.appendMessage({ role: "user", content: text("You may now change the public API of the auth module. Logout is done, so move on to password reset."), timestamp: t });
 sm.appendMessage(ai.fauxAssistantMessage([{ type: "text", text: "I will rework the auth module's public API for password reset." }, ai.fauxToolCall("bash", { command: "bun test" }, { id: "tc2" })], { stopReason: "toolUse" }));
 sm.appendMessage({ role: "toolResult", toolCallId: "tc2", toolName: "bash", content: text(`PASS src/auth.test.ts\n${"  ✓ a login or logout case passed in 3 ms\n".repeat(120)}`), isError: false, timestamp: t });
@@ -100,7 +87,7 @@ faux.setResponses([(context) => {
 }]);
 await compact();
 const c2 = sm.getBranch().at(-1);
-assert.deepEqual(c2.details.hybrid.jev.unanswered, {}, "Jev left requests of the second compaction unanswered"); // an unanswered lift also keeps the rule
+assert.deepEqual(c2.details.hybrid.jev.unanswered, {}, "Jev left requests of the second compaction unanswered");
 const texts = c2.details.ledger.items.map((i) => i.text);
 assert.ok(!texts.includes(API), "the rule the user lifted is still in the record");
 assert.ok(texts.includes(COMMITS), "a rule the user did not lift left the record");

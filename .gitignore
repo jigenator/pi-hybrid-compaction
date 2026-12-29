@@ -11,5 +11,8 @@ docs/*
 docs/decisions/*
 !docs/decisions/README.md
 !docs/decisions/cancel-on-failure.md
+!docs/decisions/disclosure.md
+!docs/decisions/retention.md
+!docs/decisions/scoring.md
 replay/out*/
 *.log

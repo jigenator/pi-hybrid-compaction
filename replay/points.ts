@@ -1,5 +1,3 @@
-// Rebuild each real compaction point of a session file: the span Pi compacted, the summary Pi wrote, and what came next.
-// Reads the session file only.
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { buildSessionProjection } from "@earendil-works/pi-coding-agent";
@@ -25,12 +23,12 @@ export function holds(record: string, value: string, cwd: string): boolean {
 	for (const root of [cwd, cwd.replace(homedir(), "~")]) {
 		if (!value.startsWith(`${root}/`)) continue;
 		const rel = value.slice(root.length + 1).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-		// A directory counts when the record lists something under it, as it does by plain text in a list of absolute paths.
 		if (new RegExp(`(^|[^\\w./~-])${rel}($|[^\\w-])`, "m").test(record)) return true;
 	}
 	return false;
 }
 
+/** Rebuild real cuts, summaries and subsequent work from a session file without modifying it. */
 export function loadPoints(file: string) {
 	const entries: any[] = [];
 	let cwd = process.cwd();
@@ -57,9 +55,7 @@ export function loadPoints(file: string) {
 		const c = path[ci];
 		const projected = buildSessionProjection(path.slice(0, ci)).entries;
 		const prev = projected.findIndex((p) => p.sourceEntry.type === "compaction" && p.messages.length > 0);
-		// A compaction that kept nothing records its own id as the boundary: everything before it was summarized.
 		const end = c.firstKeptEntryId === c.id ? projected.length : projected.findIndex((p) => p.sourceEntry.id === c.firstKeptEntryId);
-		// A skipped point would hand every later point of a chain the wrong previous record.
 		if (end < 0) throw new Error(`point ${n + 1}: kept boundary ${c.firstKeptEntryId} is not in the projection`);
 		const span = projected.slice(prev + 1, end).filter((p) => p.messages.length).map((p) => ({ id: p.sourceEntry.id as string, messages: p.messages as any[] }));
 		const spanText = span.map((s) => textOf(byId.get(s.id), true)).join("\n");
