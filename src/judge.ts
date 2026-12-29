@@ -69,7 +69,7 @@ export function jevJudge(options: { concurrency?: number; signal?: AbortSignal; 
 		const results = await fanOut(
 			requests,
 			(r) => admitted(async () => {
-				const body = { state: r.state as any, questions: Object.fromEntries(Object.entries(r.questions).map(([k, q]) => [k, noul(q)])) };
+				const body = { state: r.state, questions: Object.fromEntries(Object.entries(r.questions).map(([k, q]) => [k, noul(q)])) };
 				if (Buffer.byteLength(JSON.stringify(body)) > MAX_BYTES) return miss("too large to send");
 				let cause: string | undefined;
 				for (let attempt = 1; ; attempt++) {

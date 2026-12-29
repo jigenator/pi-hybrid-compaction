@@ -1,3 +1,5 @@
+import type { JsonValue } from "pi-typesafe";
+import { isObject, isText } from "./guards.ts";
 import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
@@ -24,7 +26,7 @@ const RETIRE_ORDER: readonly Kind[] = ["note", "evidence", "done", "next", "stat
 const RETIRABLE: ReadonlySet<Kind> = new Set(RETIRE_ORDER);
 const SLOW: ReadonlySet<Kind> = new Set(["rejected", "decision", "state"]);
 const SLOW_BY = 6;
-const USER_OWNED: ReadonlySet<Kind> = new Set(["goal", "constraint"]);
+const isUserOwned = (kind: JsonValue | undefined): kind is "goal" | "constraint" => kind === "goal" || kind === "constraint";
 const MAX_REMOVALS = 10;
 const MAX_UNNAMED_DROPS = 2;
 const NOTE_RULE = "a note cannot be changed or dropped: code writes notes and they leave by age";
@@ -115,9 +117,11 @@ export interface ApplyResult {
 export const MAX_ITEM_CHARS = 1500;
 const oneLine = (s: string) => s.replace(/\s*[\n\r\v\f\u0085\u2028\u2029]\s*/g, " ").replace(/^[\s\u0085]+|[\s\u0085]+$/g, "");
 
-const tidy = (o: any) => {
-	if (!o || typeof o !== "object") return;
-	if (typeof o.text === "string") o.text = oneLine(o.text);
+const isProposal = (v: JsonValue): v is JsonValue & { op?: JsonValue; id?: JsonValue; kind?: JsonValue; text?: JsonValue; replaces?: JsonValue; beside?: JsonValue; demoted?: JsonValue } => isObject(v);
+
+const tidy = (o: JsonValue) => {
+	if (!isProposal(o)) return;
+	if (isText(o.text)) o.text = oneLine(o.text);
 	delete o.beside;
 	delete o.demoted;
 };
@@ -140,14 +144,14 @@ export function anchors(text: string): string[] {
 }
 
 const cited = (o: any): string[] => {
-	const named: unknown[] = [...(Array.isArray(o.src) ? o.src : []), ...(o.op === "drop" && typeof o.reason === "string" ? o.reason.split(/\W+/) : [])];
-	return [...new Set(named.flatMap((s) => typeof s === "string" ? [s.replace(/^[a-z]:/, "")] : []))];
+	const named: unknown[] = [...(Array.isArray(o.src) ? o.src : []), ...(o.op === "drop" && isText(o.reason) ? o.reason.split(/\W+/) : [])];
+	return [...new Set(named.flatMap((s) => isText(s) ? [s.replace(/^[a-z]:/, "")] : []))];
 };
 const laterThan = (ledger: Ledger, ctx: ApplyContext) => {
 	const seq = new Map(ledger.users.map((u) => [u.id, u.seq ?? 0]));
 	return (old: Item, s: string) => ctx.spanUsers.has(s) || (seq.get(s) ?? 0) > old.seq;
 };
-const guarded = (i: Item | undefined): boolean => !!i && !i.legacy && USER_OWNED.has(i.kind);
+const guarded = (i: Item | undefined): boolean => !!i && !i.legacy && isUserOwned(i.kind);
 const unlifted = (old: Item) => `no later user message was judged to lift this ${old.kind}`;
 const cap8 = (src: string[]) => (src.length > 8 ? [src[0], ...src.slice(-7)] : src);
 const readBeside = (o: any, old: Item, later: (old: Item, s: string) => boolean, ctx: ApplyContext) => {
@@ -181,22 +185,22 @@ const othersThan = (ledger: Ledger, item: Item): string[] =>
  *    the 135 goal rewrites in the saved chains this question passed 7; asked, it would leave a second goal beside the
  *    first at nearly every compaction.
  */
-export function ruleOps(ledger: Ledger, ops: unknown[], ctx: ApplyContext): RuleCheck[] {
+export function ruleOps(ledger: Ledger, ops: JsonValue[], ctx: ApplyContext): RuleCheck[] {
 	const byId = new Map(ledger.items.map((i) => [i.id, i]));
 	const known = new Set([...ledger.users.map((u) => u.id), ...ctx.spanUsers]);
 	const later = laterThan(ledger, ctx);
 	for (const o of ops) tidy(o);
-	return (ops as any[]).flatMap((o): RuleCheck[] => {
-		if (!o || typeof o !== "object") return [];
-		if (typeof o.text === "string" && o.text.length > MAX_ITEM_CHARS) return [];
+	return ops.flatMap((o): RuleCheck[] => {
+		if (!isProposal(o)) return [];
+		if (isText(o.text) && o.text.length > MAX_ITEM_CHARS) return [];
 		const src = cited(o);
-		const item = o.op === "add" ? undefined : byId.get(o.id);
+		const item = o.op === "add" || !isText(o.id) ? undefined : byId.get(o.id);
 		if (o.op === "drop") {
 			return item && guarded(item) ? [{ op: o, lifts: item, others: othersThan(ledger, item), users: readBeside(o, item, later, ctx).users }] : [];
 		}
-		if ((o.op !== "add" && o.op !== "update") || typeof o.text !== "string" || !USER_OWNED.has(o.op === "add" ? o.kind : item?.kind)) return [];
+		if ((o.op !== "add" && o.op !== "update") || !isText(o.text) || !isUserOwned(o.op === "add" ? o.kind : item?.kind)) return [];
 		if (!src.some((s) => (item ? later(item, s) : known.has(s)))) return [];
-		const olds = (o.op === "update" ? [item] : [o.replaces ?? []].flat().map((id) => byId.get(id))).filter((old): old is Item => guarded(old));
+		const olds = (o.op === "update" ? [item] : [o.replaces ?? []].flat().map((id) => isText(id) ? byId.get(id) : undefined)).filter((old): old is Item => guarded(old));
 		return [
 			{ op: o, users: cap8([...new Set([...olds.flatMap((old) => old.src), ...src])].filter((s) => known.has(s))) },
 			...olds.filter((old) => old.kind === "constraint").map((old) => ({ op: o, lifts: old, others: othersThan(ledger, old), users: cap8(src.filter((s) => later(old, s))) })),
@@ -208,7 +212,7 @@ export function ruleOps(ledger: Ledger, ops: unknown[], ctx: ApplyContext): Rule
  * Step 6. Each operation is checked on its own; a rejected one leaves its item exactly as it was.
  * Items no operation names are never touched.
  */
-export function applyOps(ledger: Ledger, ops: unknown[], ctx: ApplyContext): ApplyResult {
+export function applyOps(ledger: Ledger, ops: JsonValue[], ctx: ApplyContext): ApplyResult {
 	const res: ApplyResult = { applied: 0, rejected: [], demoted: [], miscited: 0, unanchored: 0, touched: new Set(), removed: new Set() };
 	const byId = new Map(ledger.items.map((i) => [i.id, i]));
 	const knownUsers = new Set([...ledger.users.map((u) => u.id), ...ctx.spanUsers]);
@@ -231,7 +235,7 @@ export function applyOps(ledger: Ledger, ops: unknown[], ctx: ApplyContext): App
 		if (guarded(old)) {
 			if (o.op === "drop" && unnamedDrops >= MAX_UNNAMED_DROPS && !readBeside(o, old, later, ctx).named) return `one reply drops at most ${MAX_UNNAMED_DROPS} goals and constraints without naming the user message that ends them`;
 			if (o.op === "add" && !o.src.some((s: string) => later(old, s))) return `${old.kind} changes only by citing a later user message`;
-			if (o.op === "add" && !USER_OWNED.has(o.kind)) return `a ${old.kind} is replaced only by a goal or constraint`;
+			if (o.op === "add" && !isUserOwned(o.kind)) return `a ${old.kind} is replaced only by a goal or constraint`;
 			if (o.op === "add" && old.kind === "goal") return o.kind === "goal" ? undefined : "a goal is replaced only by a goal";
 			return ctx.lifted?.get(o)?.has(old.id) ? undefined : unlifted(old);
 		}
@@ -264,18 +268,18 @@ export function applyOps(ledger: Ledger, ops: unknown[], ctx: ApplyContext): App
 		const item = o.op === "add" ? undefined : byId.get(o.id);
 		if (o.op !== "add" && !item) return `unknown item ${o.id}`;
 		if (item && changed.has(item.id)) return again(item.id);
-		if ((item && CODE_RECORD.test(item.text)) || (typeof o.text === "string" && CODE_RECORD.test(o.text))) return CODE_RULE;
+		if ((item && CODE_RECORD.test(item.text)) || (isText(o.text) && CODE_RECORD.test(o.text))) return CODE_RULE;
 		if (o.op === "add" && !KINDS.includes(o.kind)) return `unknown kind ${o.kind}`;
 		if (o.op === "add" && o.kind === "note") o.kind = "state";
 		if (o.op === "close" && item!.kind !== "open") return "only open items can be closed";
-		if (o.op === "drop" && !(typeof o.reason === "string" && o.reason.trim())) return "drop needs a reason";
+		if (o.op === "drop" && !(isText(o.reason) && o.reason.trim())) return "drop needs a reason";
 		const kind: Kind = o.op === "add" ? o.kind : item!.kind;
 		if (kind === "note") return NOTE_RULE;
 
 		const src = cited(o).filter((s) => ctx.raw.has(s) || knownUsers.has(s));
 		o.src = src;
 		if (o.op === "drop") return stays(item!, o);
-		if (USER_OWNED.has(kind) && (!src.some((s) => (item ? later(item, s) : knownUsers.has(s))) || !ctx.said?.has(o))) {
+		if (isUserOwned(kind) && (!src.some((s) => (item ? later(item, s) : knownUsers.has(s))) || !ctx.said?.has(o))) {
 			o.op = "add";
 			o.kind = "decision";
 			o.demoted = true;
@@ -288,7 +292,7 @@ export function applyOps(ledger: Ledger, ops: unknown[], ctx: ApplyContext): App
 		}
 		if (!src.length) return "no valid source cited";
 
-		const text = typeof o.text === "string" ? oneLine(o.text) : "";
+		const text = isText(o.text) ? oneLine(o.text) : "";
 		o.text = text;
 		if (!text && o.op !== "close") return "empty text";
 		if (text.length > MAX_ITEM_CHARS) return "item too long";
@@ -310,8 +314,8 @@ export function applyOps(ledger: Ledger, ops: unknown[], ctx: ApplyContext): App
 	const isDrop = (o: any) => o?.op === "drop";
 	for (const o of [...(ops as any[]).filter((o) => !isDrop(o)), ...(ops as any[]).filter(isDrop)]) {
 		tidy(o);
-		const asWritten = o && typeof o === "object" ? { ...o } : o;
-		const why = o && typeof o === "object" ? check(o) : "not an object";
+		const asWritten = isObject(o) ? { ...o } : o;
+		const why = isObject(o) ? check(o) : "not an object";
 		if (why) {
 			res.rejected.push({ op: asWritten, why });
 			const kept = o?.op === "drop" ? byId.get(o.id) : undefined;
@@ -335,8 +339,8 @@ export function applyOps(ledger: Ledger, ops: unknown[], ctx: ApplyContext): App
 			if (o.demoted) res.demoted.push({ op: asWritten, id: item.id });
 			if (o.beside) res.rejected.push({ op: asWritten, why: `added as ${item.id} without rewriting ${o.beside}: ${unlifted(byId.get(o.beside)!)}` });
 			for (const id of new Set<unknown>(o.replaces == null ? [] : [o.replaces].flat())) {
-				const old = byId.get(id as string);
-				const whyNot = old ? stays(old, o) : res.removed.has(id as string) ? undefined : `unknown item ${id}`;
+				const old = isText(id) ? byId.get(id) : undefined;
+				const whyNot = old ? stays(old, o) : isText(id) && res.removed.has(id) ? undefined : `unknown item ${id}`;
 				if (whyNot) res.rejected.push({ op: asWritten, why: `added as ${item.id} without replacing ${id}: ${whyNot}` });
 				else if (old) {
 					remove(old.id);
@@ -434,7 +438,7 @@ const NAMED_SECRET = new RegExp(`(?:${SECRET_NAME}|\\b(?:pwd|pass|key)\\b)[\\w-]
 const onDisk = (cwd: string, path: string) => existsSync(path.startsWith("~/") ? join(homedir(), path.slice(2)) : resolve(cwd, path));
 
 /** The characters a listed path is made of. None can open a line of the record as something else, or end the list. */
-export const isPath = (p: unknown): p is string => typeof p === "string" && p.length <= 200 && p.includes("/") && /^[\w.@+\-/~]+$/.test(p);
+export const isPath = (p: JsonValue | undefined): p is string => isText(p) && p.length <= 200 && p.includes("/") && /^[\w.@+\-/~]+$/.test(p);
 
 /**
  * The paths of the calls being compacted, added to those already known: the most recent and most used first. Only the
@@ -442,10 +446,10 @@ export const isPath = (p: unknown): p is string => typeof p === "string" && p.le
  * nothing before it that tells what it is.
  */
 export function seenPaths(cwd: string, prev: Ledger["paths"], calls: Pick<Call, "args" | "out" | "note">[], seq: number, redact: (text: string) => string = (s) => s, exists = (path: string) => onDisk(cwd, path)): NonNullable<Ledger["paths"]> {
-	const listed = (p: unknown) => isPath(p) && redact(p) === p && !/^\/(?:dev|bin|proc)\//.test(p) && (/[^/]\.[A-Za-z]\w{0,9}$/.test(p) || exists(p));
+	const listed = (p: string) => isPath(p) && redact(p) === p && !/^\/(?:dev|bin|proc)\//.test(p) && (/[^/]\.[A-Za-z]\w{0,9}$/.test(p) || exists(p));
 	const seen = new Map((prev ?? []).filter((p) => listed(p.path)).map((p) => [p.path, { ...p }]));
 	const secret = (name: string) => new RegExp(SECRET_NAME, "i").test(name);
-	const strings = (v: unknown): string[] => (typeof v === "string" ? [v] : v && typeof v === "object" && !secret(String((v as any).name ?? (v as any).key ?? "")) ? Object.entries(v).flatMap(([k, x]) => (secret(k) ? [] : strings(x))) : []);
+	const strings = (v: JsonValue): string[] => (isText(v) ? [v] : isObject(v) && !secret(String(("name" in v ? v.name : null) ?? ("key" in v ? v.key : null) ?? "")) ? Object.entries(v).flatMap(([k, x]) => (secret(k) ? [] : strings(x))) : []);
 	const pathsIn = (text: string) => anchors(redact(text).replace(/["']?\[[^\]\n]{1,30} removed\]\S*/g, "x").replace(/https?:\/\/\S+/gi, " ").replace(/[\w.@+\-/~]{201,}/g, " ").replace(/\\(?=["'])/g, "").replace(NAMED_SECRET, " "))
 		.map((p) => (p.startsWith(`${cwd}/`) ? p.slice(cwd.length + 1) : p))
 		.filter(listed);

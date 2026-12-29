@@ -1,10 +1,12 @@
+import type { JsonValue } from "pi-typesafe";
+import { isObject, isText } from "./guards.ts";
 import { isAbsolute, relative, resolve } from "node:path";
 
 /** One projected session entry: the raw entry id and the model-visible messages it contributes. */
-export interface SpanEntry {
+export type SpanEntry = {
 	id: string;
 	messages: any[];
-}
+};
 
 /** inline: small enough to show whole. evidence: excerpt shown. routine: one line, output left in the session file. */
 export type CallClass = "inline" | "evidence" | "routine";
@@ -13,7 +15,7 @@ export interface Call {
 	/** Entry id of the tool result; this is what ledger items cite. */
 	id: string;
 	tool: string;
-	args: Record<string, unknown>;
+	args: Record<string, JsonValue>;
 	ok: boolean;
 	out: string;
 	cls: CallClass;
@@ -45,11 +47,14 @@ export const IMAGE_CHARS = 4800;
 /** Outputs this small go to the reasoning model whole; triage would cost more than it saves. */
 export const INLINE_CHARS = 300;
 
-const textOf = (content: unknown): string =>
-	typeof content === "string"
+const textOf = (content: JsonValue | undefined): string =>
+	isText(content)
 		? content
 		: Array.isArray(content)
-			? content.map((b) => (b?.type === "text" ? b.text : b?.type === "image" ? "[image]" : "")).filter(Boolean).join("\n")
+			? content.map((b) => {
+				if (!isObject(b) || !("type" in b)) return "";
+				return b.type === "text" && "text" in b ? b.text : b.type === "image" ? "[image]" : "";
+			}).filter(Boolean).join("\n")
 			: "";
 
 /** The first or last `n` characters, never half of a two-unit character: some model APIs refuse a request that holds one. */
@@ -109,9 +114,9 @@ export function outputExcerpt(s: string, head: number, tail: number, extra = 0):
 }
 
 /** The one argument that identifies a call, e.g. the command or the path. `redact` is applied before it is cut to `max`. */
-export function argText(tool: string, args: Record<string, unknown>, max: number, redact: (text: string) => string = (s) => s): string {
+export function argText(tool: string, args: Record<string, JsonValue>, max: number, redact: (text: string) => string = (s) => s): string {
 	const main = args.command ?? args.path ?? args.code ?? args.query ?? args.url ?? args.task;
-	const s = typeof main === "string" ? main : JSON.stringify(args);
+	const s = isText(main) ? main : JSON.stringify(args);
 	return excerpt(redact(s.replace(/\s+/g, " ").trim()), max, 0).replace(/\n/g, " ");
 }
 
@@ -119,8 +124,8 @@ function answers(details: any, shown: string, args: any): { text: string; asked:
 	if (!Array.isArray(details?.answers) || details.cancelled !== false || !shown.startsWith(ANSWERED)) return;
 	if (shown !== envelope(details) || !askedSo(details.answers, args?.questions)) return;
 	const all: any[] = details.answers;
-	const flat = (s: unknown) => (typeof s === "string" ? s.replace(/[\s\u0085]+/g, " ").trim() : "");
-	const typed = (s: unknown) => (typeof s === "string" ? s.trim() : "");
+	const flat = (s: JsonValue | undefined) => (isText(s) ? s.replace(/[\s\u0085]+/g, " ").trim() : "");
+	const typed = (s: JsonValue | undefined) => (isText(s) ? s.trim() : "");
 	const said: string[] = [];
 	const asked: string[] = [];
 	for (const [k, a] of all.entries()) {
@@ -138,15 +143,15 @@ function answers(details: any, shown: string, args: any): { text: string; asked:
 
 const ANSWERED = "User has answered your questions:";
 
-function askedSo(all: any[], questions: unknown): boolean {
+function askedSo(all: any[], questions: JsonValue | undefined): boolean {
 	if (!Array.isArray(questions) || !questions.length) return false;
-	const nl = (v: unknown) => (typeof v === "string" ? v.replace(/\r\n/g, "\n").replace(/\r/g, "") : undefined);
+	const nl = (v: JsonValue | undefined) => (isText(v) ? v.replace(/\r\n/g, "\n").replace(/\r/g, "") : undefined);
 	return all.every((a) => {
 		const q = questions[a.questionIndex];
-		if (!q || nl(q.question) !== a.question) return false;
+		if (!isObject(q) || Array.isArray(q) || nl(q.question) !== a.question) return false;
 		const options: any[] = Array.isArray(q.options) ? q.options : [];
-		const option = (label: unknown) => options.find((o) => nl(o?.label) === label);
-		if (a.kind === "option") return typeof a.answer === "string" && !!option(a.answer) && (a.preview == null || nl(option(a.answer).preview) === a.preview);
+		const option = (label: string) => options.find((o) => nl(o?.label) === label);
+		if (a.kind === "option") return isText(a.answer) && !!option(a.answer) && (a.preview == null || nl(option(a.answer).preview) === a.preview);
 		if (a.kind === "multi") return q.multiSelect === true && a.preview == null && (a.selected ?? []).every((l: string) => !!option(l));
 		return a.preview == null;
 	});
@@ -154,12 +159,11 @@ function askedSo(all: any[], questions: unknown): boolean {
 
 function envelope(details: any): string | undefined {
 	const all: any[] = details.answers;
-	const str = (v: unknown) => typeof v === "string";
-	const ok = (a: any) => Number.isSafeInteger(a?.questionIndex) && str(a.question) && (a.kind === "multi" ? a.selected === undefined || (Array.isArray(a.selected) && a.selected.every(str)) : ["option", "custom"].includes(a.kind) && (a.answer == null || str(a.answer)));
-	if (!all.every(ok) || all.some((a, n) => n && a.questionIndex <= all[n - 1].questionIndex) || !all.every((a) => (a.preview == null || str(a.preview)) && (a.notes == null || str(a.notes)))) return;
+	const ok = (a: any) => Number.isSafeInteger(a?.questionIndex) && isText(a.question) && (a.kind === "multi" ? a.selected === undefined || (Array.isArray(a.selected) && a.selected.every(isText)) : ["option", "custom"].includes(a.kind) && (a.answer == null || isText(a.answer)));
+	if (!all.every(ok) || all.some((a, n) => n && a.questionIndex <= all[n - 1].questionIndex) || !all.every((a) => (a.preview == null || isText(a.preview)) && (a.notes == null || isText(a.notes)))) return;
 	const scalar = (a: any) => (a.kind === "multi" ? (a.selected?.length ? a.selected.join(", ") : "(no input)") : a.kind === "custom" ? a.answer || "(no input)" : (a.answer ?? "(no input)"));
 	const segments = all.map((a) => `${[`"${a.question}"="${scalar(a)}"`, ...(a.preview ? [`selected preview: ${a.preview}`] : []), ...(a.notes ? [`user notes: ${a.notes}`] : [])].join(". ")}.`);
-	if (details.globalNote != null && !str(details.globalNote)) return;
+	if (details.globalNote != null && !isText(details.globalNote)) return;
 	if (details.globalNote) segments.push(`global note: ${details.globalNote}.`);
 	if (!segments.length) return;
 	const typed = all.some((a) => a.kind === "custom" && !!a.answer);
@@ -179,7 +183,7 @@ function goalPrompt(text: string): { user?: string; note: string } | undefined {
 /** Project entries into a span. Only `userTools` can contribute user answers; `reportTypes` bypass triage as evidence. */
 export function extractSpan(entries: SpanEntry[], userTools: readonly string[] = [], reportTypes: readonly string[] = []): Span {
 	const span: Span = { events: [], users: [], calls: [], raw: new Map(), modified: [], read: [], images: 0 };
-	const pending = new Map<string, { tool: string; args: Record<string, unknown>; entry: string }>();
+	const pending = new Map<string, { tool: string; args: Record<string, JsonValue>; entry: string }>();
 	const addRaw = (id: string, text: string) => span.raw.set(id, (span.raw.get(id) ?? "") + text + "\n");
 	const unanswered = () => {
 		for (const p of pending.values()) {
@@ -229,7 +233,7 @@ export function extractSpan(entries: SpanEntry[], userTools: readonly string[] =
 				if (answered) addUser(id, answered.text, answered.asked);
 				for (const c of [{ name: p.tool, arguments: p.args }, ...(m.nestedCalls?.calls ?? [])]) {
 					const path = c.arguments?.path;
-					if (typeof path === "string") (c.name === "read" ? span.read : c.name === "edit" || c.name === "write" ? span.modified : []).push(path);
+					if (isText(path)) (c.name === "read" ? span.read : c.name === "edit" || c.name === "write" ? span.modified : []).push(path);
 				}
 			} else if (m.role !== "system") {
 				const failed = m.role === "bashExecution" && (m.cancelled || !!m.exitCode);
@@ -352,7 +356,7 @@ export function serializeSpan(span: Span, budgetChars = 500_000): string {
 			}
 			const c = e.call;
 			const given = Object.entries(c.args).filter(([, v]) => v != null);
-			const all = given.map(([k, v]) => `${k}=${typeof v === "string" ? v : JSON.stringify(v)}`).join(", ");
+			const all = given.map(([k, v]) => `${k}=${isText(v) ? v : JSON.stringify(v)}`).join(", ");
 			const what = c.note ? excerpt(c.out.replace(/\s+/g, " "), 160, 0) : given.length > 1 && all.length <= 200 ? all.replace(/\s+/g, " ") : argText(c.tool, c.args, 160);
 			let block = `[t:${c.id}] ${c.tool}: ${what} → ${c.ok ? "ok" : "ERROR"} ${c.out.length}ch`;
 			if (all.length > 200) block += `\nargs <<<\n${guard(excerpt(all, cap(2000), cap(1000)))}\n>>>`;

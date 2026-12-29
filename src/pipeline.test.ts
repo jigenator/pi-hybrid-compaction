@@ -1,5 +1,6 @@
+import type { JsonValue } from "pi-typesafe";
 import { expect, test } from "bun:test";
-import { TypeSafeIntegrationError } from "pi-typesafe";
+import { type SystemOneRequest, TypeSafeIntegrationError } from "pi-typesafe";
 import { jevJudge } from "./judge.ts";
 import { anchors, applyOps, bootstrap, capUser, emptyLedger, fitBudget, fixedChars, type Item, type Kind, type Ledger, pathRoom, render, seenPaths, showPaths } from "./ledger.ts";
 import { compactSpan, HardFailure, type Judge, type Reason } from "./pipeline.ts";
@@ -663,7 +664,7 @@ test("Jev failures that waiting will not clear stop the compaction; passing ones
 	await expect(stopped).rejects.toMatchObject({ name: "AbortError" });
 	let flying = 0;
 	const full = Promise.withResolvers<void>();
-	const hangs = { evaluate: (_body: unknown, o: any) => new Promise((_, no) => {
+	const hangs = { evaluate: (_body: SystemOneRequest, o: any) => new Promise((_, no) => {
 		o.signal.addEventListener("abort", () => {
 			flying--;
 			no(new TypeSafeIntegrationError("aborted", "cancelled"));
@@ -747,7 +748,7 @@ test("what the user answered through a question tool is the user's own words, an
 			{ questionIndex: 2, question: "Anything else?", kind: "custom", answer: "never force-push" },
 		],
 	};
-	const result = (id: string, more: { isError?: boolean; content?: { type: string; text: string }[] }, d: unknown = details) => ({ id, messages: [{ role: "toolResult", toolCallId: `tc${id}`, toolName: "ask_user_question", isError: false, content: [{ type: "text", text: tool }], details: d, ...more }] });
+	const result = (id: string, more: { isError?: boolean; content?: { type: string; text: string }[] }, d: JsonValue = details) => ({ id, messages: [{ role: "toolResult", toolCallId: `tc${id}`, toolName: "ask_user_question", isError: false, content: [{ type: "text", text: tool }], details: d, ...more }] });
 	const asking = (id: string, qs: unknown[] = questions) => ({ id: `a${id}`, messages: [{ role: "assistant", content: [{ type: "text", text: "Two things to settle before I go on." }, { type: "toolCall", id: `tc${id}`, name: "ask_user_question", arguments: { questions: qs } }] }] });
 	const answered = "1. Keep v1 and add v2 beside it (note: but mark v1 deprecated)\n2. lint, unit\n3. never force-push\n(note: ask before deleting data)";
 	const put = "1. Which API should the client call? 2. Which checks should run on push? 3. Anything else?";

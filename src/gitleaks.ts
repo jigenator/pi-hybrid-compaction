@@ -1,8 +1,10 @@
+import type { JsonValue } from "pi-typesafe";
+import { isObject, isText } from "./guards.ts";
 import { execFile } from "node:child_process";
 
-function lines(value: unknown, name = "text"): string[] {
-	if (typeof value === "string") return /^(?:text|thinking|thought)Signature$/.test(name) ? [] : [`${name}: ${value}`];
-	return value && typeof value === "object" && (value as any).type !== "image" ? Object.entries(value).flatMap(([k, v]) => lines(v, Array.isArray(value) ? name : k)) : [];
+function lines(value: JsonValue | (JsonValue | undefined)[] | undefined, name = "text"): string[] {
+	if (isText(value)) return /^(?:text|thinking|thought)Signature$/.test(name) ? [] : [`${name}: ${value}`];
+	return isObject(value) && !("type" in value && value.type === "image") ? Object.entries(value).flatMap(([k, v]) => lines(v, Array.isArray(value) ? name : k)) : [];
 }
 
 /**
@@ -12,7 +14,7 @@ function lines(value: unknown, name = "text"): string[] {
  * environment sets, and a "gitleaks:allow" in the text lets nothing through.
  * shortcut: a key inside base64 is not looked for, upgrade to blanking the encoded text when gitleaks reports where it stood.
  */
-export function findKeys(values: unknown, signal?: AbortSignal, command = "gitleaks"): Promise<{ keys: string[]; rules: string[] }> {
+export function findKeys(values: string | (JsonValue | undefined)[], signal?: AbortSignal, command = "gitleaks"): Promise<{ keys: string[]; rules: string[] }> {
 	const env = { PATH: process.env.PATH, HOME: process.env.HOME };
 	const args = ["stdin", "--no-banner", "--log-level", "error", "--exit-code", "0", "--ignore-gitleaks-allow", "--max-decode-depth", "0", "--report-format", "json", "--report-path", "-"];
 	return new Promise((resolve, reject) => {

@@ -1,3 +1,5 @@
+import type { JsonValue } from "pi-typesafe";
+import { isBoolean, isNumber, isObject, isText } from "./guards.ts";
 import { clampThinkingLevel, retryAssistantCall, uuidv7 } from "@earendil-works/pi-ai";
 import { buildSessionProjection, estimateTokens, type ExtensionAPI, type ExtensionContext, type SessionBeforeCompactEvent, type SessionBeforeCompactResult } from "@earendil-works/pi-coding-agent";
 import { authState, backendFromEnvironment, backendHost, createTypeSafe, describeAuth, modelFromEnvironment } from "pi-typesafe";
@@ -54,10 +56,13 @@ export function scrubKeys(keys: string[]): (text: string) => string {
 	const any = keys.length ? new RegExp(keys.map((k) => k.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|"), "g") : undefined;
 	return (text) => (any ? scrub(text).replace(any, "[secret removed]") : scrub(text));
 }
-const scrubAll = (v: unknown, redact: typeof scrub): unknown =>
-	typeof v === "string" ? redact(v) : Array.isArray(v) ? v.map((x) => scrubAll(x, redact)) : v && typeof v === "object" ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, scrubAll(x, redact)])) : v;
+function scrubAll(v: Record<string, JsonValue>, redact: typeof scrub): Record<string, JsonValue>;
+function scrubAll(v: JsonValue, redact: typeof scrub): JsonValue;
+function scrubAll(v: JsonValue, redact: typeof scrub): JsonValue {
+	return isText(v) ? redact(v) : Array.isArray(v) ? v.map((x) => scrubAll(x, redact)) : isObject(v) ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, scrubAll(x, redact)])) : v;
+}
 export const scrubbed = (judge: Judge, redact = scrub): Judge =>
-	Object.defineProperty((requests: Parameters<Judge>[0], signal?: AbortSignal) => judge(requests.map((r) => ({ ...r, state: scrubAll(r.state, redact) as Record<string, unknown> })), signal), "refusal", { get: () => (judge as { refusal?: unknown }).refusal });
+	Object.defineProperty((requests: Parameters<Judge>[0], signal?: AbortSignal) => judge(requests.map((r) => ({ ...r, state: scrubAll(r.state, redact) })), signal), "refusal", { get: () => judge.refusal });
 
 /**
  * The version of `render` a record was written with, stored beside its ledger, and raised with every change to what a
@@ -71,25 +76,30 @@ export const FORMAT = 3;
  * written by another version of this code. It must be whole, and it must be the ledger of `summary`, the record the
  * agent has been reading: rendered, it gives that text again. A record of another format, or of none, is refused.
  */
-export function readLedger(details: unknown, summary: unknown): Ledger {
-	const l = (details as any)?.ledger;
-	const format = (details as any)?.format;
-	if (Number.isSafeInteger(format) && format > FORMAT) throw new HardFailure(`the record in this session was written in format ${format}, which this copy of hybrid compaction (format ${FORMAT}) cannot read`);
-	const whole = (n: unknown) => Number.isSafeInteger(n) && (n as number) >= 0 && (n as number) < 2 ** 40;
-	const maybe = (v: unknown, is: (v: unknown) => boolean) => v === undefined || is(v);
-	const text = (v: unknown) => typeof v === "string";
-	const ok =
-		l?.v === 1 && whole(l.seq) && whole(l.nextId) && l.nextId >= 1 && whole(l.retired) && maybe(l.usersOmitted, whole) && maybe(l.lastSaid, text) && [l.items, l.users, l.modified, l.read].every(Array.isArray)
-		&& l.items.every((i: any) =>
-			typeof i?.id === "string" && /^[a-z][1-9]\d*$/.test(i.id) && Number(i.id.slice(1)) < l.nextId && KINDS.includes(i.kind) && text(i.text) && Array.isArray(i.src) && i.src.every(text)
-			&& whole(i.seq) && i.seq <= l.seq && maybe(i.status, (v) => ["passed", "failed", "unverified"].includes(v as string)) && maybe(i.legacy, (v) => v === true) && !(i.legacy && i.src.length))
-		&& new Set(l.items.map((i: any) => i.id)).size === l.items.length
-		&& l.users.every((u: any) => text(u?.id) && text(u.text) && maybe(u.seq, (n) => whole(n) && (n as number) <= l.seq) && maybe(u.agent, text) && maybe(u.asked, text))
-		&& new Set(l.users.map((u: any) => u.id)).size === l.users.length
-		&& l.users.every((u: any, n: number) => !n || (u.seq ?? 0) >= (l.users[n - 1].seq ?? 0))
-		&& [...l.modified, ...l.read].every(text)
-		&& (format === 2 ? l.paths === undefined : maybe(l.pathsShown, (v) => whole(v) && (v as number) <= Math.min(PATHS_SHOWN, l.paths?.length ?? 0)) && maybe(l.paths, (v) => Array.isArray(v) && v.length <= PATHS_KEPT && v.every((p: any) => isPath(p?.path) && whole(p.n) && p.n >= 1 && whole(p.seq) && p.seq <= l.seq && maybe(p.out, (o) => o === true)) && new Set(v.map((p: any) => p.path)).size === v.length));
-	if (!ok || (format !== FORMAT && format !== 2)) throw new HardFailure("the ledger of the record in this session is missing, damaged or from another version, so the record cannot be continued");
+export function readLedger(details: { ledger?: unknown; format?: unknown } | undefined, summary: string | undefined): Ledger {
+	const l = details?.ledger;
+	const format = details?.format;
+	if (isNumber(format) && Number.isSafeInteger(format) && format > FORMAT) throw new HardFailure(`the record in this session was written in format ${format}, which this copy of hybrid compaction (format ${FORMAT}) cannot read`);
+	const whole = (n: unknown): n is number => isNumber(n) && Number.isSafeInteger(n) && n >= 0 && n < 2 ** 40;
+	const maybe = <T>(v: T | undefined, is: (v: T) => boolean) => v === undefined || is(v);
+	const valid = (l: unknown): l is Ledger => {
+		if (!isObject(l) || !("v" in l) || l.v !== 1 || !("seq" in l) || !whole(l.seq) || !("nextId" in l) || !whole(l.nextId) || l.nextId < 1 || !("retired" in l) || !whole(l.retired)) return false;
+		const { seq, nextId } = l;
+		const paths = "paths" in l ? l.paths : undefined;
+		return (!("usersOmitted" in l) || maybe(l.usersOmitted, whole)) && (!("lastSaid" in l) || maybe(l.lastSaid, isText))
+			&& "items" in l && Array.isArray(l.items) && "users" in l && Array.isArray(l.users)
+			&& "modified" in l && Array.isArray(l.modified) && "read" in l && Array.isArray(l.read)
+			&& l.items.every((i: any) =>
+				isText(i?.id) && /^[a-z][1-9]\d*$/.test(i.id) && Number(i.id.slice(1)) < nextId && KINDS.includes(i.kind) && isText(i.text) && Array.isArray(i.src) && i.src.every(isText)
+				&& whole(i.seq) && i.seq <= seq && maybe(i.status, (v) => v === "passed" || v === "failed" || v === "unverified") && maybe(i.legacy, (v) => v === true) && !(i.legacy && i.src.length))
+			&& new Set(l.items.map((i: any) => i.id)).size === l.items.length
+			&& l.users.every((u: any) => isText(u?.id) && isText(u.text) && maybe(u.seq, (n) => whole(n) && n <= seq) && maybe(u.agent, isText) && maybe(u.asked, isText))
+			&& new Set(l.users.map((u: any) => u.id)).size === l.users.length
+			&& l.users.every((u, n, users) => !n || (u.seq ?? 0) >= (users[n - 1].seq ?? 0))
+			&& [...l.modified, ...l.read].every(isText)
+			&& (format === 2 ? paths === undefined : (!("pathsShown" in l) || maybe(l.pathsShown, (v) => whole(v) && v <= Math.min(PATHS_SHOWN, Array.isArray(paths) ? paths.length : 0))) && maybe(paths, (v) => Array.isArray(v) && v.length <= PATHS_KEPT && v.every((p: any) => isPath(p?.path) && whole(p.n) && p.n >= 1 && whole(p.seq) && p.seq <= seq && maybe(p.out, (o) => o === true)) && new Set(v.map((p: any) => p.path)).size === v.length));
+	};
+	if (!valid(l) || (format !== FORMAT && format !== 2)) throw new HardFailure("the ledger of the record in this session is missing, damaged or from another version, so the record cannot be continued");
 	if (render(l) !== summary) throw new HardFailure("the ledger stored with the record in this session does not give that record when rendered: one of them was changed, or another version wrote them. The record cannot be continued");
 	return l;
 }
@@ -99,7 +109,7 @@ function handOver(event: SessionBeforeCompactEvent): number {
 	try {
 		const last: any = event.branchEntries.findLast((e) => e.type === "compaction");
 		const ledger = last?.fromHook === true && last.details?.hybrid != null ? last.details.ledger : undefined;
-		const names = (list: unknown): string[] => (Array.isArray(list) ? list.filter((p) => typeof p === "string" && (plainPath(p) || (left++, false))) : []);
+		const names = (list: JsonValue | undefined): string[] => (Array.isArray(list) ? list.filter((p): p is string => isText(p) && (plainPath(p) || (left++, false))) : []);
 		for (const p of names(ledger?.modified)) event.preparation.fileOps.edited.add(p);
 		for (const p of names(ledger?.read)) event.preparation.fileOps.read.add(p);
 	} catch {}
@@ -109,8 +119,8 @@ const leftOut = (ctx: ExtensionContext, left: number) =>
 	left && ctx.hasUI && ctx.ui.notify(`${left === 1 ? "1 file name" : `${left} file names`} of the record ${left === 1 ? "was" : "were"} left out of Pi's own file lists: Pi writes names as they are, and ${left === 1 ? "this one" : "these"} could pass for a heading or a user's message.`, "warning");
 
 const addUsage = (a: any, b: any): any =>
-	typeof a === "number" || typeof b === "number" ? (a ?? 0) + (b ?? 0)
-	: typeof a === "boolean" || typeof b === "boolean" ? a === true && b === true
+	isNumber(a) || isNumber(b) ? (a ?? 0) + (b ?? 0)
+	: isBoolean(a) || isBoolean(b) ? a === true && b === true
 	: a && b ? Object.fromEntries([...new Set([...Object.keys(a), ...Object.keys(b)])].map((k) => [k, addUsage(a[k], b[k])]))
 	: (a ?? b);
 
@@ -130,8 +140,10 @@ export function install(pi: ExtensionAPI, deps: { client?: JevClient; gitleaks?:
 	const standsDown = (ctx: ExtensionContext, named: string | undefined) => [ctx.model, pick(ctx, named)].flatMap((m) => (m && unserved(m) ? [`${m.provider}/${m.id} ${unserved(m)}`] : []))[0];
 
 	const config = () => {
-		const c = (pi.getSettings() as any).hybridCompaction ?? {};
-		return { enabled: c.enabled === true, model: typeof c.model === "string" && c.model ? (c.model as string) : undefined, reasoning: typeof c.reasoning === "string" ? (c.reasoning as string) : "medium" };
+		const settings = pi.getSettings();
+		const raw = "hybridCompaction" in settings ? settings.hybridCompaction : undefined;
+		const c = isObject(raw) ? raw : {};
+		return { enabled: "enabled" in c && c.enabled === true, model: "model" in c && isText(c.model) && c.model ? c.model : undefined, reasoning: "reasoning" in c && isText(c.reasoning) ? c.reasoning : "medium" };
 	};
 
 	type JudgeRef = { judge?: JevJudge };
@@ -170,14 +182,14 @@ export function install(pi: ExtensionAPI, deps: { client?: JevClient; gitleaks?:
 		const end = projected.findIndex((p) => p.sourceEntry.id === preparation.firstKeptEntryId);
 		const entries = projected
 			.slice(prev + 1, Math.max(end, 0))
-			.map((p) => ({ id: p.sourceEntry.id as string, messages: p.sourceEntry.type === "compaction" ? [] : (p.messages as any[]).filter((m) => m.role !== "system") }))
+			.map((p) => ({ id: p.sourceEntry.id, messages: p.sourceEntry.type === "compaction" ? [] : p.messages.filter((m) => m.role !== "system") }))
 			.filter((e) => e.messages.length);
 		const mine = entries.flatMap((e) => e.messages);
 		const pis: any[] = [...preparation.messagesToSummarize, ...preparation.turnPrefixMessages];
 		if (end < 0 || mine.length !== pis.length || mine.some((m, i) => m !== pis[i] && JSON.stringify(m) !== JSON.stringify(pis[i]))) throw new HardFailure("the span rebuilt from the session is not the one Pi prepared");
 
 		const last: any = prev >= 0 ? projected[prev].sourceEntry : undefined;
-		const ours = last?.fromHook === true && (last.details?.hybrid != null || (typeof last.summary === "string" && last.summary.startsWith(HEADER)));
+		const ours = last?.fromHook === true && (last.details?.hybrid != null || (isText(last.summary) && last.summary.startsWith(HEADER)));
 		const ops = preparation.fileOps;
 		const files = { modified: [...(ops?.edited ?? []), ...(ops?.written ?? [])], read: [...(ops?.read ?? [])] };
 		const input = { entries, files, ...(ours ? { ledger: readLedger(last.details?.hybrid != null ? last.details : undefined, last.summary) } : { previousSummary: preparation.previousSummary }) };
@@ -189,7 +201,7 @@ export function install(pi: ExtensionAPI, deps: { client?: JevClient; gitleaks?:
 		if (transcriptChars < 20_000) throw new HardFailure(`${name} has too small a context window (${model.contextWindow} tokens) to compact this session${prior ? `, whose record takes ${count(prior, "character")} of it` : ""}`);
 
 		let usage: any;
-		const retry = { enabled: true, maxRetries: 3, baseDelayMs: 2000, ...(pi.getSettings() as any).retry };
+		const retry = { enabled: true, maxRetries: 3, baseDelayMs: 2000, ...pi.getSettings().retry };
 		const reason: Reason = async (systemPrompt, prompt) => {
 			const options = { signal: event.signal, cacheRetention: "none" as const, sessionId: uuidv7(), ...(level !== "off" && { reasoning: level }) };
 			const context = { systemPrompt, messages: [{ role: "user" as const, content: [{ type: "text" as const, text: prompt }], timestamp: Date.now() }] };
@@ -226,7 +238,7 @@ export function install(pi: ExtensionAPI, deps: { client?: JevClient; gitleaks?:
 			if (!ctx.sessionManager.getBranch().some((e) => e.id === event.branchEntries.at(-1)?.id)) throw new HardFailure("the session moved to another branch while it was being compacted");
 
 			const s = r.stats;
-			const kept = projected.slice(end).flatMap((p) => p.messages as any[]).reduce((n, m) => n + estimateTokens(m), 0);
+			const kept = projected.slice(end).flatMap((p) => p.messages).reduce((n, m) => n + estimateTokens(m), 0);
 			const after = Math.ceil((r.summary.length + ctx.getSystemPrompt().length) / 4) + kept;
 			const missed = Object.entries(judge.unanswered);
 			const report: [string, Level][] = [[

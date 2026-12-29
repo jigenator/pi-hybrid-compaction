@@ -1,3 +1,4 @@
+import type { JsonValue } from "pi-typesafe";
 import { type ApplyContext, type ApplyResult, applyOps, bootstrap, CODE_RECORD, capUser, emptyLedger, fitBudget, fixedChars, type Item, type Ledger, MAX_ITEM_CHARS, pathRoom, render, ruleOps, seenPaths, showPaths } from "./ledger.ts";
 import { argText, type Call, chunks, DURABLE, excerpt, extractSpan, fileLists, first, HELD, IMAGE_CHARS, INTERIM, LIFTED, likely, outputExcerpt, SAID, serializeSpan, type Span, type SpanEntry, statements } from "./span.ts";
 
@@ -5,7 +6,10 @@ import { argText, type Call, chunks, DURABLE, excerpt, extractSpan, fileLists, f
  * Decision model: for each request, the probability that each statement is true. A missing answer is undefined.
  * `signal` ends the call early: `compactSpan` aborts it when it returns, so no request outlives its compaction.
  */
-export type Judge = (requests: { state: Record<string, unknown>; questions: Record<string, string> }[], signal?: AbortSignal) => Promise<(Record<string, number> | undefined)[]>;
+export interface Judge {
+	(requests: { state: Record<string, JsonValue>; questions: Record<string, string> }[], signal?: AbortSignal): Promise<(Record<string, number> | undefined)[]>;
+	readonly refusal?: HardFailure;
+}
 /** Reasoning model: one completion. */
 export type Reason = (system: string, prompt: string) => Promise<{ text: string; inputTokens?: number; outputTokens?: number }>;
 
@@ -161,7 +165,7 @@ export async function durableStatements(span: Span, judge: Judge, opt: Pick<Opti
 
 const itemLine = (i: Item) => `[${i.id}] #${i.seq} ${i.kind}${i.status ? ` (${i.status})` : ""}: ${i.text}`;
 
-export function parseOps(text: string): unknown[] {
+export function parseOps(text: string): JsonValue[] {
 	const start = text.indexOf("{");
 	const end = text.lastIndexOf("}");
 	if (start < 0 || end <= start) throw new HardFailure("reasoning model returned no JSON", "reply");
@@ -181,8 +185,8 @@ export type Input = { ledger?: Ledger; previousSummary?: string; entries: SpanEn
 export async function compactSpan(input: Input, deps: { judge: Judge; reason: Reason }, options: Partial<Options> & { cwd: string }): Promise<Result> {
 	const over = new AbortController();
 	const sent: Promise<unknown>[] = [];
-	let refused: unknown;
-	const judge: Judge & { refusal?: unknown } = (requests) => {
+	let refused: HardFailure | undefined;
+	const judge: Judge = (requests) => {
 		if (refused) return Promise.reject(refused);
 		const answers = deps.judge(requests, over.signal);
 		sent.push(answers.catch((e) => void (e instanceof HardFailure && e.kind === "refused" && (refused ??= e))));
@@ -192,7 +196,7 @@ export async function compactSpan(input: Input, deps: { judge: Judge; reason: Re
 		over.abort();
 		await Promise.all(sent);
 	};
-	Object.defineProperty(judge, "refusal", { get: () => refused ?? (deps.judge as { refusal?: unknown }).refusal });
+	Object.defineProperty(judge, "refusal", { get: () => refused ?? deps.judge.refusal });
 	try {
 		return await compact(input, { ...deps, judge }, options);
 	} catch (e) {
@@ -251,7 +255,7 @@ async function compact(input: Input, deps: { judge: Judge; reason: Reason }, opt
 	});
 	opt.signal?.throwIfAborted();
 	await Promise.race([reported, undefined]);
-	const refusal = (deps.judge as { refusal?: unknown }).refusal;
+	const refusal = deps.judge.refusal;
 	if (refusal) throw refusal;
 
 	const transcript = serializeSpan(span, opt.transcriptChars);
@@ -291,7 +295,8 @@ async function compact(input: Input, deps: { judge: Judge; reason: Reason }, opt
 				const questions: Record<string, string> = r.lifts ? { lifted: LIFTED } : { said: SAID };
 				let room = 3000;
 				const others = (r.others ?? []).map((t) => first(dim(t), 300)).filter((t) => (room -= t.length) >= 0);
-				return { state: r.lifts ? { rule: r.lifts.text, others, said } : { rule: dim(r.op.text), said }, questions };
+				const state: Record<string, JsonValue> = r.lifts ? { rule: r.lifts.text, others, said } : { rule: dim(r.op.text), said };
+				return { state, questions };
 			}),
 		);
 		rules.forEach((r, n) => {
