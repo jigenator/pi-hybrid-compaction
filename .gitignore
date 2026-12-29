@@ -1,5 +1,15 @@
 node_modules/
 .pi/
 docs/
+!/docs/
+docs/*
+!docs/architecture.md
+!docs/conventions.md
+!docs/design.md
+!docs/mission.md
+!docs/decisions/
+docs/decisions/*
+!docs/decisions/README.md
+!docs/decisions/cancel-on-failure.md
 replay/out*/
 *.log
