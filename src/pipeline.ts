@@ -139,7 +139,7 @@ async function compact(input: Input, deps: { judge: Judge; reason: Reason }, opt
 	};
 
 	const reported = durableStatements(span, deps.judge, opt);
-	reported.catch(() => {});
+	const reportOutcome = Promise.allSettled([reported]);
 	const triage = span.calls.filter((c) => c.cls === "routine");
 	let jevMissing = 0;
 	await lap("jev", async () => {
@@ -232,7 +232,9 @@ async function compact(input: Input, deps: { judge: Judge; reason: Reason }, opt
 	let durableAsked = 0;
 	let retired: string[] = [];
 	await lap("verify", async () => {
-		const judged = await reported;
+		const [outcome] = await reportOutcome;
+		if (outcome.status === "rejected") throw outcome.reason;
+		const judged = outcome.value;
 		({ kept: durable, asked: durableAsked } = judged);
 		const noteRoom = Math.min(opt.budgetChars * NOTE_SHARE, durable.reduce((n, s) => n + s.text.length + NOTE_OVERHEAD, durable.length ? NOTES_HEADING : 0));
 		retired = fitBudget(ledger, opt.budgetChars - noteRoom, pathRoom(ledger, opt.budgetChars));
