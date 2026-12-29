@@ -7,6 +7,7 @@
 	],
 	"rules": {
 		"oxc/no-accumulating-spread": "error",
+		"landmines/no-comments": ["error", { "allow": ["WARNING", "SAFETY"] }],
 		"landmines/colocated-tests": "error",
 		"landmines/test-dir-only-cross-functional": "error",
 		"landmines/test-file-names": "error",

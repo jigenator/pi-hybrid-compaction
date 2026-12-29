@@ -1,16 +1,10 @@
-// Jev through the pi-typesafe library, which owns the key store. One small request per item: packing many
-// items into one state made identical items score differently (0.98 alone, 0.29-0.75 among 32).
 import { setTimeout as sleep } from "node:timers/promises";
 import { classifyError, createTypeSafe, fanOut, noul } from "pi-typesafe";
 import { HardFailure, type Judge } from "./pipeline.ts";
 
-/** Attempts in a row without an answer after which the service is taken to be down. */
 const BREAKER = 16;
-/** How long after the last failure a service taken to be down is asked again, by one request, whether it is back. */
 const PROBE_MS = 5_000;
-/** How long a request that failed in a way waiting can clear waits before its one other attempt. */
 const RETRY_MS = 1_000;
-/** The library refuses a request above 65,536 bytes as malformed. One near that size is left unanswered instead. */
 const MAX_BYTES = 60_000;
 
 export interface JevJudge extends Judge {
@@ -47,7 +41,6 @@ export function jevJudge(options: { concurrency?: number; signal?: AbortSignal; 
 	} catch (e) {
 		throw new HardFailure(`Jev cannot be used: ${e instanceof Error ? e.message : e}`);
 	}
-	// One limit for the whole compaction: two of its batches run at once, and each would otherwise have its own pool.
 	const limit = options.concurrency ?? 16;
 	let free = limit;
 	const waiting: (() => void)[] = [];
@@ -55,7 +48,6 @@ export function jevJudge(options: { concurrency?: number; signal?: AbortSignal; 
 		if (free > 0) free--;
 		else await new Promise<void>((go) => waiting.push(go));
 		try {
-			// Once one request is refused for good, none is sent, from this call or another that shares the pool.
 			if (judge.refusal) throw judge.refusal;
 			return await send();
 		} finally {
@@ -68,14 +60,11 @@ export function jevJudge(options: { concurrency?: number; signal?: AbortSignal; 
 	const probeMs = options.probeMs ?? PROBE_MS;
 	let streak = 0;
 	let probeAt = 0;
-	/** The request that is finding out whether a service taken to be down is back, for the others to wait on. */
 	let probing: Promise<void> | undefined;
 	const miss = (cause: string) => void (judge.unanswered[cause] = (judge.unanswered[cause] ?? 0) + 1);
 	const judge = (async (requests, during) => {
-		// The maker's signal is the user's cancellation and the deadline; the caller's ends this one call.
 		const signal = options.signal && during ? AbortSignal.any([options.signal, during]) : (options.signal ?? during);
-		const pause = (ms: number) => sleep(Math.max(0, ms), undefined, signal ? { signal } : {}).catch(() => {}); // cut short, the request that follows fails at once
-		/** A request of this call found the service still down: the rest of the call are not sent. */
+		const pause = (ms: number) => sleep(Math.max(0, ms), undefined, signal ? { signal } : {}).catch(() => {});
 		let gaveUp = false;
 		const results = await fanOut(
 			requests,
@@ -96,8 +85,6 @@ export function jevJudge(options: { concurrency?: number; signal?: AbortSignal; 
 						}
 					}
 					try {
-						// Met by another request while this one waited to retry: inside the `try`, so that a request finding
-						// out whether the service is back still lets the others waiting on it go.
 						if (judge.refusal) throw judge.refusal;
 						judge.requests++;
 						if (attempt > 1) judge.retried++;
@@ -107,10 +94,8 @@ export function jevJudge(options: { concurrency?: number; signal?: AbortSignal; 
 						judge.model ??= value.model;
 						return Object.fromEntries(Object.entries(value.answers).map(([k, a]: [string, any]) => [k, a.noul as number]));
 					} catch (e) {
-						if (judge.refusal && e === judge.refusal) throw e; // a rejection with no reason is not the latched refusal
+						if (judge.refusal && e === judge.refusal) throw e;
 						const d = classifyError(e);
-						// One unreadable response is not a broken service; the library calls it permanent only because a retry would not help.
-						// A cancelled request is among those thrown: it is nobody's outage.
 						if (d.status === "permanent" && d.target !== "response") {
 							if (d.target !== "cancelled") judge.refusal ??= new HardFailure(`Jev refused a request and will go on refusing: ${e instanceof Error ? e.message : e}`, "refused");
 							throw e;
@@ -131,8 +116,6 @@ export function jevJudge(options: { concurrency?: number; signal?: AbortSignal; 
 			}),
 			{ concurrency: limit, ...(signal && { signal }), stopOn: () => true },
 		);
-		// Only a failure that waiting will not clear, or a cancellation, leaves a request failed or skipped. A refusal met
-		// before the cancellation is said first: the cancellation may be only the cleanup that the refusal set off.
 		const failed = results.flatMap((r) => (r.status === "failed" ? [r.error] : []));
 		if (judge.refusal && failed.length) throw judge.refusal;
 		const fatal = failed.find((e) => (classifyError(e) as { target?: string }).target !== "cancelled") ?? (signal?.aborted ? undefined : failed[0]);
