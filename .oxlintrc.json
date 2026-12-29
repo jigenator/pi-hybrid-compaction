@@ -1,15 +1,23 @@
 {
 	"$schema": "./node_modules/oxlint/configuration_schema.json",
 	"ignorePatterns": [".pi/**", "tools/oxlint/anti-slop/**"],
-	// Correctness and suspicious only. Keep test/ outside the published src/, the
-	// drill and replay scripts, rationale comments and explicit return contracts.
-	// Don't split modules to meet line/export caps or reflow files for padding.
 	"extends": ["./node_modules/@interfere/landmines/configs/recommended.json"],
 	"jsPlugins": [
 		{ "name": "anti-slop", "specifier": "./tools/oxlint/anti-slop/index.ts" }
 	],
 	"rules": {
 		"oxc/no-accumulating-spread": "error",
+		"landmines/colocated-tests": "error",
+		"landmines/test-dir-only-cross-functional": "error",
+		"landmines/test-file-names": "error",
+		"landmines/declared-test-inputs": "error",
+		"landmines/no-github-scripts": "error",
+		"landmines/no-scripts-directory": "error",
+		"landmines/no-inline-hex-encoding": "error",
+		"landmines/package-exports": "error",
+		// Even with names, 0.5.0 bans direct Bun/Node entry points (including .mjs).
+		// No vendor CLI runs our offline drills, paid loader and replay. Keep all three commands.
+		"landmines/package-scripts": ["off", { "names": ["check:live", "replay"] }],
 		"anti-slop/no-array-filter-map": "error",
 		"anti-slop/no-reduce-accumulator-copy": "error",
 		"anti-slop/no-chained-type-assertions": "error",
@@ -42,7 +50,7 @@
 		},
 		{
 			// Validators and fixtures accept malformed inputs on purpose.
-			"files": ["src/extension.ts", "src/gitleaks.ts", "src/ledger.ts", "src/span.ts", "test/extension.drill.ts", "test/pipeline.test.ts"],
+			"files": ["src/extension.ts", "src/gitleaks.ts", "src/ledger.ts", "src/span.ts", "test/extension.drill.ts", "src/pipeline.test.ts"],
 			"rules": { "anti-slop/no-unknown-parameters": "off" }
 		},
 		{
@@ -54,11 +62,6 @@
 			// Recursive redaction traverses arbitrary values without validating their type.
 			"files": ["src/extension.ts"],
 			"rules": { "anti-slop/no-unknown-returns": "off" }
-		},
-		{
-			// Keep the long-input performance ceiling and the refusal deadline checks.
-			"files": ["test/pipeline.test.ts"],
-			"rules": { "landmines/no-elapsed-time-bound": "off" }
 		}
 	]
 }

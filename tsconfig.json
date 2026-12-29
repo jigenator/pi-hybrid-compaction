@@ -1,6 +1,6 @@
 {
 	// Pi provides its own packages to an extension, so they are not in node_modules here. The paths below reach the
-	// global install this machine's Pi runs from, the same one the "test" script names. test/pipeline.test.ts is left
+	// global install this machine's Pi runs from, the same one the "test" script names. src/pipeline.test.ts is left
 	// out: it needs Bun's test types, which are not installed.
 	"compilerOptions": {
 		"target": "ES2023",
@@ -17,5 +17,6 @@
 			"@earendil-works/*": ["../../.bun/install/global/node_modules/@earendil-works/*"]
 		}
 	},
-	"include": ["src/*.ts", "test/extension.drill.ts", "replay/*.ts"]
+	"include": ["src/*.ts", "test/extension.drill.ts", "replay/*.ts"],
+	"exclude": ["src/**/*.test.ts"]
 }

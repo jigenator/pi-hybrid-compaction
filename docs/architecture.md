@@ -1,6 +1,6 @@
 # Architecture
 
-Status: current system at `baffeb1`. Evidence: [manifest](../package.json), the six source modules, live and replay entry points and representative [units](../test/pipeline.test.ts) and [drills](../test/extension.drill.ts). This is a code trace, not a live-provider or performance audit. [Adoption gaps](conventions.md#adoption-gaps) describe proposed work.
+Status: current system at `baffeb1`. Evidence: [manifest](../package.json), the six source modules, live and replay entry points and representative [units](../src/pipeline.test.ts) and [drills](../test/extension.drill.ts). This is a code trace, not a live-provider or performance audit. [Adoption gaps](conventions.md#adoption-gaps) describe proposed work.
 
 ## System and module map
 

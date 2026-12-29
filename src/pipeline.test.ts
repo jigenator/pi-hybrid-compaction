@@ -1,9 +1,9 @@
 import { expect, test } from "bun:test";
 import { TypeSafeIntegrationError } from "pi-typesafe";
-import { jevJudge } from "../src/judge.ts";
-import { anchors, applyOps, bootstrap, capUser, emptyLedger, fitBudget, fixedChars, type Item, type Kind, type Ledger, pathRoom, render, seenPaths, showPaths } from "../src/ledger.ts";
-import { compactSpan, HardFailure, type Judge, type Reason } from "../src/pipeline.ts";
-import { excerpt, extractSpan, fileLists, outputExcerpt, serializeSpan, type Call, type SpanEntry, statements } from "../src/span.ts";
+import { jevJudge } from "./judge.ts";
+import { anchors, applyOps, bootstrap, capUser, emptyLedger, fitBudget, fixedChars, type Item, type Kind, type Ledger, pathRoom, render, seenPaths, showPaths } from "./ledger.ts";
+import { compactSpan, HardFailure, type Judge, type Reason } from "./pipeline.ts";
+import { excerpt, extractSpan, fileLists, outputExcerpt, serializeSpan, type Call, type SpanEntry, statements } from "./span.ts";
 
 const user = (id: string, text: string): SpanEntry => ({ id, messages: [{ role: "user", content: [{ type: "text", text }] }] });
 const call = (id: string, tool: string, args: Call["args"], out: string, isError = false): SpanEntry[] => [
@@ -137,13 +137,14 @@ test("even guarded middle lines fit the old transcript budget at every scale, re
 });
 
 test("scanning unbroken words and hyphenated output stays quick, even with a match deep in one line", () => {
-	const start = performance.now();
+	const start = process.cpuUsage();
 	for (const s of ["a".repeat(200_000), "word-".repeat(40_000)]) {
 		expect(outputExcerpt(s, 700, 900, 600)).toBe(excerpt(s, 700, 900));
 		const out = `${s} exit code 17 ${s}`;
 		expect(outputExcerpt(out, 1500, 2500)).toContain("exit code 17");
 	}
-	expect(performance.now() - start).toBeLessThan(1000);
+	const { user, system } = process.cpuUsage(start);
+	expect(user + system).toBeLessThan(1_000_000);
 });
 
 test("operations are validated one by one; invented anchors are rejected", async () => {
@@ -545,11 +546,11 @@ test("a refusal met while the service is being probed lets every waiting request
 	};
 	const judge = jevJudge({ client: client as any, concurrency: 32, retryMs: 1, probeMs: 60 });
 	const asks = Array.from({ length: 17 }, (_, i) => ({ state: { line: `statement ${i}` }, questions: { durable: "q" } }));
-	const started = Date.now();
+	const deadline = AbortSignal.timeout(2_000);
 	// Raced against a timer: left waiting, the requests would hold the test open with nothing left to wake them.
-	const stuck = new Promise((_, no) => setTimeout(() => no(new Error("the waiting requests were never let go")), 2_000).unref?.());
+	const stuck = new Promise((_, no) => deadline.addEventListener("abort", () => no(new Error("the waiting requests were never let go")), { once: true }));
 	await expect(Promise.race([judge(asks), stuck])).rejects.toMatchObject({ kind: "refused", message: expect.stringContaining("HTTP 402") });
-	expect(Date.now() - started).toBeLessThan(2_000);
+	expect(deadline.aborted).toBe(false);
 	expect(sent).toBe(17); // nothing more went out after the refusal
 });
 
