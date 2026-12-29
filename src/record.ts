@@ -17,7 +17,7 @@ export const FORMAT = 3;
  * written by another version of this code. It must be whole, and it must be the ledger of `summary`, the record the
  * agent has been reading: rendered, it gives that text again. A record of another format, or of none, is refused.
  */
-export function readLedger(details: { ledger?: unknown; format?: unknown } | undefined, summary: string | undefined): Ledger {
+export function readLedger(details: { ledger?: unknown; format?: unknown } | undefined, summary: string | undefined) {
 	const l = details?.ledger;
 	const format = details?.format;
 	if (isNumber(format) && Number.isSafeInteger(format) && format > FORMAT) throw new HardFailure(`the record in this session was written in format ${format}, which this copy of hybrid compaction (format ${FORMAT}) cannot read`);

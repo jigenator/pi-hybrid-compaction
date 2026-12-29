@@ -19,7 +19,7 @@ export const stripFileLists = (summary: string) => summary.replace(/<(read-files
  * Is a value in a record, by exact text? A hybrid record lists files relative to the workspace and Pi's summary lists
  * them as the agent typed them, so a path under the workspace counts in either form.
  */
-export function holds(record: string, value: string, cwd: string): boolean {
+export function holds(record: string, value: string, cwd: string) {
 	if (record.includes(value)) return true;
 	for (const root of [cwd, cwd.replace(homedir(), "~")]) {
 		if (!value.startsWith(`${root}/`)) continue;
@@ -43,7 +43,7 @@ export function loadPoints(file: string) {
 	const path: any[] = [];
 	for (let e = entries.at(-1); e; e = e.parentId ? byId.get(e.parentId) : undefined) path.unshift(e);
 
-	const textOf = (e: any, withResults: boolean): string => {
+	const textOf = (e: any, withResults: boolean) => {
 		const m = e.type === "message" ? e.message : e.type === "custom_message" ? { role: "custom", content: e.content } : undefined;
 		if (!m || m.role === "system" || (m.role === "toolResult" && !withResults)) return "";
 		if (isText(m.content)) return m.content;

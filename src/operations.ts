@@ -48,7 +48,7 @@ const tidy = (o: JsonValue) => {
 	delete o.demoted;
 };
 
-const cited = (o: any): string[] => {
+const cited = (o: any) => {
 	const named: unknown[] = [...(Array.isArray(o.src) ? o.src : []), ...(o.op === "drop" && isText(o.reason) ? o.reason.split(/\W+/) : [])];
 	return [...new Set(named.flatMap((s) => isText(s) ? [s.replace(/^[a-z]:/, "")] : []))];
 };
@@ -56,7 +56,7 @@ const laterThan = (ledger: Ledger, ctx: ApplyContext) => {
 	const seq = new Map(ledger.users.map((u) => [u.id, u.seq ?? 0]));
 	return (old: Item, s: string) => ctx.spanUsers.has(s) || (seq.get(s) ?? 0) > old.seq;
 };
-const guarded = (i: Item | undefined): boolean => !!i && !i.legacy && isUserOwned(i.kind);
+const guarded = (i: Item | undefined) => !!i && !i.legacy && isUserOwned(i.kind);
 const unlifted = (old: Item) => `no later user message was judged to lift this ${old.kind}`;
 const cap8 = (src: string[]) => (src.length > 8 ? [src[0], ...src.slice(-7)] : src);
 const readBeside = (o: any, old: Item, later: (old: Item, s: string) => boolean, ctx: ApplyContext) => {
@@ -74,7 +74,7 @@ export interface RuleCheck {
 	others?: string[];
 }
 
-const othersThan = (ledger: Ledger, item: Item): string[] =>
+const othersThan = (ledger: Ledger, item: Item) =>
 	ledger.items.map((i, n) => ({ i, n })).filter(({ i }) => i !== item && guarded(i)).sort((a, b) => b.i.seq - a.i.seq || b.n - a.n).map(({ i }) => i.text);
 
 /**
@@ -90,12 +90,12 @@ const othersThan = (ledger: Ledger, item: Item): string[] =>
  *    the 135 goal rewrites in the saved chains this question passed 7; asked, it would leave a second goal beside the
  *    first at nearly every compaction.
  */
-export function ruleOps(ledger: Ledger, ops: JsonValue[], ctx: ApplyContext): RuleCheck[] {
+export function ruleOps(ledger: Ledger, ops: JsonValue[], ctx: ApplyContext) {
 	const byId = new Map(ledger.items.map((i) => [i.id, i]));
 	const known = new Set([...ledger.users.map((u) => u.id), ...ctx.spanUsers]);
 	const later = laterThan(ledger, ctx);
 	for (const o of ops) tidy(o);
-	return ops.flatMap((o): RuleCheck[] => {
+	return ops.flatMap<RuleCheck>((o) => {
 		if (!isProposal(o)) return [];
 		if (isText(o.text) && o.text.length > MAX_ITEM_CHARS) return [];
 		const src = cited(o);
@@ -117,7 +117,7 @@ export function ruleOps(ledger: Ledger, ops: JsonValue[], ctx: ApplyContext): Ru
  * Step 6. Each operation is checked on its own; a rejected one leaves its item exactly as it was.
  * Items no operation names are never touched.
  */
-export function applyOps(ledger: Ledger, ops: JsonValue[], ctx: ApplyContext): ApplyResult {
+export function applyOps(ledger: Ledger, ops: JsonValue[], ctx: ApplyContext) {
 	const res: ApplyResult = { applied: 0, rejected: [], demoted: [], miscited: 0, unanchored: 0, touched: new Set(), removed: new Set() };
 	const byId = new Map(ledger.items.map((i) => [i.id, i]));
 	const knownUsers = new Set([...ledger.users.map((u) => u.id), ...ctx.spanUsers]);
@@ -133,7 +133,7 @@ export function applyOps(ledger: Ledger, ops: JsonValue[], ctx: ApplyContext): A
 		byId.delete(id);
 		res.removed.add(id);
 	};
-	const stays = (old: Item, o: any): string | undefined => {
+	const stays = (old: Item, o: any) => {
 		if (old.kind === "note") return NOTE_RULE;
 		if (CODE_RECORD.test(old.text)) return CODE_RULE;
 		if (changed.has(old.id)) return again(old.id);
@@ -166,7 +166,7 @@ export function applyOps(ledger: Ledger, ops: JsonValue[], ctx: ApplyContext): A
 		res.touched.add(id);
 	};
 
-	const check = (o: any): string | undefined => {
+	const check = (o: any) => {
 		if (!["add", "update", "close", "drop"].includes(o.op)) return `unknown operation ${o.op}`;
 		if (o.op !== "add") delete o.replaces;
 		if (o.op === "drop" && res.removed.has(o.id)) return;

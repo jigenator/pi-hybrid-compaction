@@ -31,7 +31,7 @@ export const HEADER = "This is a record of earlier work in this session, maintai
 
 const PATHS_OPEN = "\n\n<other-paths>\n(named in commands or output; the latest and most used first)";
 const PATHS_CLOSE = "\n</other-paths>";
-function unnamed(paths: NonNullable<Ledger["paths"]>, text: string): string[] {
+function unnamed(paths: NonNullable<Ledger["paths"]>, text: string) {
 	const named = new Set<string>();
 	for (const [token] of text.matchAll(/[\w.@+\-/~]+/g)) {
 		if (token.length > 1000) continue;
@@ -43,13 +43,13 @@ function unnamed(paths: NonNullable<Ledger["paths"]>, text: string): string[] {
 }
 
 /** Room set aside for the list when older items must leave: a twentieth of the budget, and no more than the list takes. */
-export function pathRoom(ledger: Ledger, budgetChars: number): number {
+export function pathRoom(ledger: Ledger, budgetChars: number) {
 	const list = unnamed(ledger.paths ?? [], render({ ...ledger, pathsShown: 0 })).slice(0, PATHS_SHOWN);
 	return list.length ? Math.min(budgetChars / 20, list.reduce((n, p) => n + p.length + 1, PATHS_OPEN.length + PATHS_CLOSE.length)) : 0;
 }
 
 /** Lists as many of the known paths as fit in `room` characters, once everything else in the record is settled. */
-export function showPaths(ledger: Ledger, room: number): void {
+export function showPaths(ledger: Ledger, room: number) {
 	let left = room - PATHS_OPEN.length - PATHS_CLOSE.length;
 	ledger.pathsShown = 0;
 	for (const p of unnamed(ledger.paths ?? [], render(ledger))) {
@@ -60,7 +60,7 @@ export function showPaths(ledger: Ledger, room: number): void {
 }
 
 /** Step 8. The format is fixed here so it cannot drift between compactions. */
-export function render(ledger: Ledger): string {
+export function render(ledger: Ledger) {
 	const [first, ...later] = ledger.users.map(userLine);
 	const out: string[] = [
 		`${HEADER} User messages are quoted word for word; a long one is cut where marked.`,

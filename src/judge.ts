@@ -36,7 +36,7 @@ export interface JevJudge extends Judge {
  * request the service calls malformed: those throw, because a compaction that went on would look healthy while every
  * answer was missing.
  */
-export function jevJudge(options: { concurrency?: number; signal?: AbortSignal; maxRequests?: number; client?: Pick<ReturnType<typeof createTypeSafe>, "evaluate">; retryMs?: number; probeMs?: number } = {}): JevJudge {
+export function jevJudge(options: { concurrency?: number; signal?: AbortSignal; maxRequests?: number; client?: Pick<ReturnType<typeof createTypeSafe>, "evaluate">; retryMs?: number; probeMs?: number } = {}) {
 	let client: Pick<ReturnType<typeof createTypeSafe>, "evaluate">;
 	try {
 		client = options.client ?? createTypeSafe({ maxRequests: options.maxRequests ?? 1_000_000 });
@@ -46,7 +46,7 @@ export function jevJudge(options: { concurrency?: number; signal?: AbortSignal; 
 	const limit = options.concurrency ?? 16;
 	let free = limit;
 	const waiting: (() => void)[] = [];
-	const admitted = async <T>(send: () => Promise<T>): Promise<T> => {
+	const admitted = async <T>(send: () => Promise<T>) => {
 		if (free > 0) free--;
 		else await new Promise<void>((go) => waiting.push(go));
 		try {

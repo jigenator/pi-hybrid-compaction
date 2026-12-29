@@ -2,6 +2,7 @@ import type { JsonValue } from "pi-typesafe";
 import { fitBudget, fixedChars } from "./budget.ts";
 import { HardFailure, type Input, type Judge, type Options, type Reason, type Result } from "./contract.ts";
 import { argText, excerpt, first, outputExcerpt } from "./excerpt.ts";
+import { isObject } from "./guards.ts";
 import { type Item, MAX_ITEM_CHARS } from "./items.ts";
 import { bootstrap, capUser, emptyLedger, type Ledger } from "./ledger.ts";
 import { type ApplyContext, type ApplyResult, applyOps, CODE_RECORD, ruleOps } from "./operations.ts";
@@ -54,7 +55,7 @@ Check before you reply: every add, update and close carries "src" with at least 
  * What the agent itself reported in this span that is worth keeping: durable lines of its messages, with sentences
  * that are pure status removed. Step 7 checks the record against these; the replay uses the same list as a yardstick.
  */
-export async function durableStatements(span: Span, judge: Judge, opt: Pick<Options, "durableAt" | "interimAt" | "redact">): Promise<{ kept: { id: string; text: string }[]; asked: number; missing: number }> {
+export async function durableStatements(span: Span, judge: Judge, opt: Pick<Options, "durableAt" | "interimAt" | "redact">) {
 	const said = statements(span, opt.redact);
 	const parts = said.map((s) => (s.text.startsWith("|") ? [s.text] : s.text.split(/(?<=[.!?])\s+(?=[A-Z[*“"])/)));
 	const answers = await judge([
@@ -71,21 +72,21 @@ export async function durableStatements(span: Span, judge: Judge, opt: Pick<Opti
 
 const itemLine = (i: Item) => `[${i.id}] #${i.seq} ${i.kind}${i.status ? ` (${i.status})` : ""}: ${i.text}`;
 
-export function parseOps(text: string): JsonValue[] {
+export function parseOps(text: string) {
 	const start = text.indexOf("{");
 	const end = text.lastIndexOf("}");
 	if (start < 0 || end <= start) throw new HardFailure("reasoning model returned no JSON", "reply");
-	let parsed: any;
+	let parsed: JsonValue;
 	try {
 		parsed = JSON.parse(text.slice(start, end + 1));
 	} catch {
 		throw new HardFailure("reasoning model returned invalid JSON", "reply");
 	}
-	if (!Array.isArray(parsed?.ops)) throw new HardFailure("reasoning model returned no ops array", "reply");
+	if (!isObject(parsed) || !("ops" in parsed) || !Array.isArray(parsed.ops)) throw new HardFailure("reasoning model returned no ops array", "reply");
 	return parsed.ops;
 }
 
-export async function compactSpan(input: Input, deps: { judge: Judge; reason: Reason }, options: Partial<Options> & { cwd: string }): Promise<Result> {
+export async function compactSpan(input: Input, deps: { judge: Judge; reason: Reason }, options: Partial<Options> & { cwd: string }) {
 	const over = new AbortController();
 	const sent: Promise<unknown>[] = [];
 	let refused: HardFailure | undefined;
@@ -110,12 +111,12 @@ export async function compactSpan(input: Input, deps: { judge: Judge; reason: Re
 	}
 }
 
-async function compact(input: Input, deps: { judge: Judge; reason: Reason }, options: Partial<Options> & { cwd: string }): Promise<Result> {
+async function compact(input: Input, deps: { judge: Judge; reason: Reason }, options: Partial<Options> & { cwd: string }) {
 	const opt: Options = { ...DEFAULTS, ...options };
 	const dim = opt.redact ?? ((text: string) => text);
 	const t0 = Date.now();
 	const ms = { extract: 0, jev: 0, reason: 0, apply: 0, verify: 0, render: 0, total: 0 };
-	const lap = async <T>(key: keyof typeof ms, fn: () => T | Promise<T>): Promise<T> => {
+	const lap = async <T>(key: keyof typeof ms, fn: () => T | Promise<T>) => {
 		const t = Date.now();
 		try {
 			return await fn();
@@ -323,5 +324,5 @@ async function compact(input: Input, deps: { judge: Judge; reason: Reason }, opt
 			overBudget: Math.max(0, summary.length - opt.budgetChars),
 			fixedChars: fixedChars(ledger),
 		},
-	};
+	} satisfies Result;
 }

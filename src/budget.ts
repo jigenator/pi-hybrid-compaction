@@ -31,7 +31,7 @@ const OLD_SHARE = 1 / 8;
  *
  * Returns the ids of the items removed.
  */
-export function fitBudget(ledger: Ledger, budgetChars: number, reserve = 0): string[] {
+export function fitBudget(ledger: Ledger, budgetChars: number, reserve = 0) {
 	let userChars = ledger.users.reduce((n, u) => n + userLine(u).length + 1, 0);
 	while (render(ledger).length > budgetChars && userChars > budgetChars * USER_SHARE && ledger.users.length > 1 && (ledger.users[1].seq ?? 0) < ledger.seq) {
 		userChars -= userLine(ledger.users[1]).length + 1;
@@ -56,4 +56,4 @@ export function fitBudget(ledger: Ledger, budgetChars: number, reserve = 0): str
 }
 
 /** What never leaves the record by age: the quoted user messages, sourced goals and constraints, open items and the file lists. */
-export const fixedChars = (ledger: Ledger): number => render({ ...ledger, retired: 0, pathsShown: 0, items: ledger.items.filter((i) => !i.legacy && !RETIRABLE.has(i.kind) && !SLOW.has(i.kind)) }).length;
+export const fixedChars = (ledger: Ledger) => render({ ...ledger, retired: 0, pathsShown: 0, items: ledger.items.filter((i) => !i.legacy && !RETIRABLE.has(i.kind) && !SLOW.has(i.kind)) }).length;
