@@ -14,6 +14,7 @@ const SECRETS: [RegExp, string | ((match: string, ...groups: string[]) => string
 	[/\b([A-Z_]{0,40}PASSW(?:OR)?D[A-Z_]{0,40}=)[^\s"']{6,}/g, "$1[secret removed]"],
 	[/\b(?!git@[\w.-]+:)[\w.+-]{1,64}@[\w-]+(?:\.[\w-]+)*\.(?!(?:png|jpe?g|gif|svg|webp|avif|ico|pdf|js|mjs|ts|tsx|jsx|json|css|html?|md|txt)\b)[A-Za-z]{2,}\b/g, "[e-mail address removed]"],
 ];
+// SAFETY: String.replace accepts both entries of the replacement union at runtime; its two TS overloads do not accept the union together.
 export const scrub = (text: string) => SECRETS.reduce((t, [pattern, to]) => t.replace(pattern, to as string), text);
 /**
  * `scrub`, and then the keys gitleaks found in this span are blanked wherever they stand. In that order: a blank has a

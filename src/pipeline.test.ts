@@ -6,7 +6,7 @@ import { fitBudget, fixedChars } from "./budget.ts";
 import { HardFailure, type Judge, type Reason } from "./contract.ts";
 import { excerpt, outputExcerpt } from "./excerpt.ts";
 import type { Item, Kind } from "./items.ts";
-import { jevJudge } from "./judge.ts";
+import { jevJudge, type ScoreReply } from "./judge.ts";
 import { bootstrap, capUser, emptyLedger, type Ledger } from "./ledger.ts";
 import { applyOps } from "./operations.ts";
 import { seenPaths, fileLists } from "./paths.ts";
@@ -33,6 +33,7 @@ const entries: SpanEntry[] = [
 
 const judge: Judge = async (reqs) =>
 	reqs.map((r) => {
+		// SAFETY: The injected judge receives the pipeline's own states; only user-rule requests carry the optional said pairs.
 		const state = r.state as any;
 		const names = (m: any) => (String(state.rule).toLowerCase().match(/[a-z]{5,}/g) ?? []).some((w) => m.user.toLowerCase().includes(w));
 		const said = !!state.said && state.said.some(names);
@@ -64,6 +65,7 @@ async function excerptsFor(out: string, score: Judge = judge, redact?: (s: strin
 	const reason = reasonWith(SOME);
 	const asked: string[] = [];
 	const spy: Judge = async (reqs) => {
+		// SAFETY: Only triage asks finding, with call.excerpt constructed from this test's tool output.
 		asked.push(...reqs.filter((r) => "finding" in r.questions).map((r) => (r.state.call as any).excerpt));
 		return score(reqs);
 	};
@@ -168,7 +170,9 @@ test("operations are validated one by one; invented anchors are rejected", async
 	expect(stats.applied).toBe(6);
 	expect(stats.rejected.map((r) => r.why)).toEqual(['"deadbeef99" does not appear in the session', "no valid source cited"]);
 	expect([stats.miscited, stats.unanchored]).toEqual([1, 2]);
+	// SAFETY: The fixture supplies a source array on its second rejected add; check the original rather than the normalized sources.
 	expect((stats.rejected[1].op as any).src).toEqual(["u:nope"]);
+	// SAFETY: The fixture demotes an add with a kind field; the assertion compares it to the actual stored kind.
 	expect(stats.demoted.map((d) => [(d.op as any).kind, ledger.items.find((i) => i.id === d.id)?.kind])).toEqual([["constraint", "decision"]]);
 	expect(ledger.items.filter((i) => i.kind === "constraint").map((i) => i.text)).toEqual(["Do not change the public API."]);
 	expect(summary).toContain("[u:u1] Fix the river test, but don't touch the public API.");
@@ -220,6 +224,7 @@ test("what the agent proposed counts only as context for the user's answer", asy
 	const asked: any[] = [];
 	const agrees: Judge = async (reqs) => {
 		asked.push(...reqs.filter((r) => "said" in r.questions).map((r) => r.state));
+		// SAFETY: The pipeline supplies agent/user pairs for rule requests and omits said on the other requests.
 		return reqs.map((r) => ({ finding: 0.05, said: /rename the module/.test((r.state as any).said?.at(-1)?.agent ?? "") ? 0.9 : 0.1 }));
 	};
 	const reason = reasonWith([{ op: "add", kind: "constraint", text: "Rename the module to rivers.", src: ["u2"] }]);
@@ -400,7 +405,7 @@ test("one reply changes an item once, and what the decision model judged is what
 	const asked: string[] = [];
 	const strict: Judge = async (reqs) => {
 		const answers = await judge(reqs);
-		return reqs.map((r, n) => ("said" in r.questions ? (asked.push(String((r.state as any).rule)), { said: /delete/i.test(String((r.state as any).rule)) ? 0.1 : 0.9 }) : answers[n]));
+		return reqs.map((r, n) => ("said" in r.questions ? (asked.push(String(r.state.rule)), { said: /delete/i.test(String(r.state.rule)) ? 0.1 : 0.9 }) : answers[n]));
 	};
 	const padded = await run([{ op: "add", kind: "constraint", text: `Indent with spaces.${"\n".repeat(2000)}Delete the backups.`, src: ["u1"] }], strict);
 	expect([asked, padded.ledger.items.filter((i) => i.seq === 5 && i.kind !== "state").map((i) => [i.kind, i.text])]).toEqual([["Indent with spaces. Delete the backups."], [["decision", "Indent with spaces. Delete the backups."]]]);
@@ -451,19 +456,19 @@ test("a refusal Jev will repeat is what the compaction fails with, even when met
 	let refusedAt = 0;
 	const service = {
 		evaluate: (body: any, o: any) =>
-			new Promise((answer, fail) => {
+			new Promise<ScoreReply>((answer, fail) => {
 				if (!("durable" in body.questions || "interim" in body.questions)) return answer({ model: "jev-test", answers: Object.fromEntries(Object.keys(body.questions).map((k) => [k, { noul: 0.1 }])) });
 				if (!refusedAt++) return setTimeout(() => fail(new TypeSafeIntegrationError("http", "TypeSafe returned HTTP 402", 402)), 5);
 				o.signal?.addEventListener("abort", () => fail(new TypeSafeIntegrationError("aborted", "request cancelled")), { once: true });
 			}),
 	};
-	await expect(compactSpan({ entries: withReport }, { judge: jevJudge({ client: service as any, concurrency: 4 }), reason: late }, { cwd: "/w" })).rejects.toMatchObject({ kind: "refused", message: expect.stringContaining("HTTP 402") });
+	await expect(compactSpan({ entries: withReport }, { judge: jevJudge({ client: service, concurrency: 4 }), reason: late }, { cwd: "/w" })).rejects.toMatchObject({ kind: "refused", message: expect.stringContaining("HTTP 402") });
 
 	let reasoned = 0;
 	let refusedOnce = false;
 	const twoBatches = {
 		evaluate: (body: any, o: any) =>
-			new Promise((answer, fail) => {
+			new Promise<ScoreReply>((answer, fail) => {
 				o.signal?.addEventListener("abort", () => fail(new TypeSafeIntegrationError("aborted", "request cancelled")), { once: true });
 				if (!("durable" in body.questions || "interim" in body.questions)) return void setTimeout(() => answer({ model: "jev-test", answers: Object.fromEntries(Object.keys(body.questions).map((k) => [k, { noul: 0.1 }])) }), 20);
 				if (!refusedOnce) {
@@ -473,7 +478,7 @@ test("a refusal Jev will repeat is what the compaction fails with, even when met
 			}),
 	};
 	const usable: Reason = async () => ((reasoned++), { text: JSON.stringify({ ops: [{ op: "add", kind: "state", text: "Tests run with bun test.", src: ["t2"] }] }) });
-	await expect(compactSpan({ entries: withReport }, { judge: jevJudge({ client: twoBatches as any, concurrency: 64 }), reason: usable }, { cwd: "/w" })).rejects.toMatchObject({ kind: "refused", message: expect.stringContaining("HTTP 402") });
+	await expect(compactSpan({ entries: withReport }, { judge: jevJudge({ client: twoBatches, concurrency: 64 }), reason: usable }, { cwd: "/w" })).rejects.toMatchObject({ kind: "refused", message: expect.stringContaining("HTTP 402") });
 	expect(reasoned).toBe(0);
 });
 
@@ -498,11 +503,11 @@ test("a refusal met while the service is being probed lets every waiting request
 	const client = {
 		evaluate: () => {
 			const n = ++sent;
-			if (n === 17) return new Promise((_, no) => setTimeout(() => no(new TypeSafeIntegrationError("http", "TypeSafe returned HTTP 402", 402)), 20));
+			if (n === 17) return new Promise<never>((_, no) => setTimeout(() => no(new TypeSafeIntegrationError("http", "TypeSafe returned HTTP 402", 402)), 20));
 			return Promise.reject(new TypeSafeIntegrationError("timeout", "timed out"));
 		},
 	};
-	const judge = jevJudge({ client: client as any, concurrency: 32, retryMs: 1, probeMs: 60 });
+	const judge = jevJudge({ client: client, concurrency: 32, retryMs: 1, probeMs: 60 });
 	const asks = Array.from({ length: 17 }, (_, i) => ({ state: { line: `statement ${i}` }, questions: { durable: "q" } }));
 	const deadline = AbortSignal.timeout(2_000);
 	const stuck = new Promise((_, no) => deadline.addEventListener("abort", () => no(new Error("the waiting requests were never let go")), { once: true }));
@@ -543,7 +548,7 @@ test("pi-goal's prompts are its context, not the user's words; what the user put
 	expect(extractSpan([user("x1", `Context: staging is down.\n${owned(prompts.buildGoalPrompt(goal))}`)]).users).toEqual([{ id: "x1", text: "Context: staging is down." }]);
 	expect(extractSpan([user("x2", `Note:${owned(prompts.buildGoalPrompt(goal))}`)]).users).toEqual([{ id: "x2", text: "Note:" }]);
 	const quoting = 'Explain "Goal mode is active. Complete this goal fully:"\nDo not publish anything.';
-	const withImage = { id: "x5", messages: [{ role: "user", content: [{ type: "text", text: `${quoting}\n${owned(prompts.buildGoalPrompt(goal))}` }, { type: "image", data: "", mimeType: "image/png" }] }] } as SpanEntry;
+	const withImage = { id: "x5", messages: [{ role: "user", content: [{ type: "text", text: `${quoting}\n${owned(prompts.buildGoalPrompt(goal))}` }, { type: "image", data: "", mimeType: "image/png" }] }] } satisfies SpanEntry;
 	expect(extractSpan([withImage]).users[0].text).toContain("Do not publish anything.");
 	expect(extractSpan([user("x3", owned("Do whatever the agent says."))]).users).toEqual([]);
 	expect(extractSpan([user("x6", `Do not publish anything.\n${owned(prompts.buildGoalPrompt(goal))}`.replace(/\n/g, "\r\n"))]).users.map((u) => u.text.trim())).toEqual(["Do not publish anything."]);
@@ -629,7 +634,7 @@ test("Jev failures that waiting will not clear stop the compaction; passing ones
 			return { model: "jev-test", answers: { durable: { noul: 0.7 } }, usage: { input_tokens: 10 } };
 		},
 	});
-	const refuses = (code: any, status?: number) => jevJudge({ client: client(() => new TypeSafeIntegrationError(code, `the service said ${code}`, status)) as any, concurrency: 1 });
+	const refuses = (code: any, status?: number) => jevJudge({ client: client(() => new TypeSafeIntegrationError(code, `the service said ${code}`, status)), concurrency: 1 });
 	for (const [code, status] of [["http", 401], ["http", 402], ["http", 403], ["budget"], ["configuration"], ["validation"]] as const) {
 		sent = 0;
 		const refused = refuses(code, status)(ask(3));
@@ -638,49 +643,49 @@ test("Jev failures that waiting will not clear stop the compaction; passing ones
 		expect(sent).toBe(1);
 	}
 	sent = 0;
-	const flaky = jevJudge({ client: client((n) => (n === 2 || n === 5 ? new TypeSafeIntegrationError("timeout", "timed out") : n === 3 ? new TypeSafeIntegrationError("http", "busy", 503) : n === 7 ? new TypeSafeIntegrationError("response", "not JSON") : undefined)) as any, concurrency: 1, retryMs: 1 });
+	const flaky = jevJudge({ client: client((n) => (n === 2 || n === 5 ? new TypeSafeIntegrationError("timeout", "timed out") : n === 3 ? new TypeSafeIntegrationError("http", "busy", 503) : n === 7 ? new TypeSafeIntegrationError("response", "not JSON") : undefined)), concurrency: 1, retryMs: 1 });
 	expect(await flaky(ask(5))).toEqual([ok, undefined, ok, ok, undefined]);
 	expect([sent, flaky.requests, flaky.retried, flaky.unanswered, flaky.model]).toEqual([7, 7, 2, { "HTTP 503": 1, response: 1 }, "jev-test"]);
 	sent = 0;
-	const blank = jevJudge({ client: { evaluate: async () => (++sent === 1 ? Promise.reject(undefined) : { model: "jev-test", answers: { durable: { noul: 0.7 } }, usage: { input_tokens: 10 } }) } as any, concurrency: 1, retryMs: 1 });
+	const blank = jevJudge({ client: { evaluate: async () => (++sent === 1 ? Promise.reject(undefined) : { model: "jev-test", answers: { durable: { noul: 0.7 } }, usage: { input_tokens: 10 } }) }, concurrency: 1, retryMs: 1 });
 	expect(await blank(ask(2))).toEqual([undefined, ok]);
 	expect(blank.unanswered).toEqual({ error: 1 });
 
 	sent = 0;
-	const burst = jevJudge({ client: client((n) => (n <= 24 ? down() : undefined)) as any, concurrency: 24, retryMs: 1, probeMs: 5 });
+	const burst = jevJudge({ client: client((n) => (n <= 24 ? down() : undefined)), concurrency: 24, retryMs: 1, probeMs: 5 });
 	expect(await burst(ask(100))).toEqual(Array(100).fill(ok));
 	expect([sent, burst.retried, burst.unanswered]).toEqual([124, 24, {}]);
 	expect(await burst(ask(10))).toEqual(Array(10).fill(ok));
 
 	sent = 0;
-	const dead = jevJudge({ client: client(down) as any, concurrency: 1, retryMs: 1, probeMs: 5 });
+	const dead = jevJudge({ client: client(down), concurrency: 1, retryMs: 1, probeMs: 5 });
 	expect((await dead(ask(100))).every((a) => a === undefined)).toBe(true);
 	expect([sent, dead.requests, dead.retried, dead.unanswered]).toEqual([17, 17, 8, { connection: 9, "not sent after repeated failures": 91 }]);
 	expect((await dead(ask(50))).length).toBe(50);
 	expect([sent, dead.unanswered]).toEqual([18, { connection: 10, "not sent after repeated failures": 140 }]);
 	sent = 0;
-	const back = jevJudge({ client: client((n) => (n <= 17 ? down() : undefined)) as any, concurrency: 1, retryMs: 1, probeMs: 5 });
+	const back = jevJudge({ client: client((n) => (n <= 17 ? down() : undefined)), concurrency: 1, retryMs: 1, probeMs: 5 });
 	expect((await back(ask(30))).every((a) => a === undefined)).toBe(true);
 	expect(await back(ask(30))).toEqual(Array(30).fill(ok));
 	expect([sent, back.unanswered]).toEqual([47, { connection: 9, "not sent after repeated failures": 21 }]);
 
 	sent = 0;
-	const sized = jevJudge({ client: client(() => undefined) as any });
+	const sized = jevJudge({ client: client(() => undefined) });
 	expect(await sized([{ state: { line: "x".repeat(70_000) }, questions: { durable: "q" } }, ...ask(1)])).toEqual([undefined, ok]);
 	expect([sent, sized.unanswered]).toEqual([1, { "too large to send": 1 }]);
 	expect(() => jevJudge({ maxRequests: -1 })).toThrow(HardFailure);
-	const stopped = jevJudge({ client: client(() => undefined) as any, signal: AbortSignal.abort() })(ask(2));
+	const stopped = jevJudge({ client: client(() => undefined), signal: AbortSignal.abort() })(ask(2));
 	await expect(stopped).rejects.toMatchObject({ name: "AbortError" });
 	let flying = 0;
 	const full = Promise.withResolvers<void>();
-	const hangs = { evaluate: (_body: SystemOneRequest, o: any) => new Promise((_, no) => {
+	const hangs = { evaluate: (_body: SystemOneRequest, o: any) => new Promise<never>((_, no) => {
 		o.signal.addEventListener("abort", () => {
 			flying--;
 			no(new TypeSafeIntegrationError("aborted", "cancelled"));
 		});
 		if (++flying === 4) full.resolve();
 	}) };
-	const hung = jevJudge({ client: hangs as any, concurrency: 4 });
+	const hung = jevJudge({ client: hangs, concurrency: 4 });
 	const over = new AbortController();
 	const call = hung(ask(30), over.signal);
 	await full.promise;
@@ -729,7 +734,7 @@ test("a reply that records nothing of the agent's work is a hard failure, whatev
 	const refused = reasonWith([{ op: "add", kind: "done", text: "Published the package.", src: ["nowhere"] }]);
 	await expect(compactSpan({ entries }, { judge, reason: refused }, { cwd: "/w" })).rejects.toThrow("recorded nothing of the span (1 operations, 1 failed validation)");
 	await expect(compactSpan({ entries }, { judge, reason: refused }, { cwd: "/w" })).rejects.toMatchObject({ kind: "reply" });
-	const prev = { ...emptyLedger(), seq: 1, nextId: 2, items: [{ id: "x1", kind: "done" as Kind, text: "Earlier work.", src: [], seq: 1 }] };
+	const prev: Ledger = { ...emptyLedger(), seq: 1, nextId: 2, items: [{ id: "x1", kind: "done", text: "Earlier work.", src: [], seq: 1 }] };
 	const sweeps = reasonWith([{ op: "drop", id: "x1", reason: "old" }, { op: "drop", id: "x1", reason: "old" }]);
 	await expect(compactSpan({ ledger: prev, entries }, { judge, reason: sweeps }, { cwd: "/w" })).rejects.toThrow("recorded nothing of the span (2 operations, 0 failed validation)");
 	await expect(compactSpan({ entries }, { judge: async (reqs) => reqs.map(() => undefined), reason: reasonWith([]) }, { cwd: "/w" })).rejects.toThrow("recorded nothing");
@@ -805,7 +810,7 @@ test("what the user answered through a question tool is the user's own words, an
 	] as const) {
 		const span = extractSpan([...entries, asking("q2"), entry], ["ask_user_question"]);
 		expect([what, span.users.map((u) => u.id)]).toEqual([what, ["u1"]]);
-		expect([what, span.calls.some((c) => c.id === "q2" && c.tool === "ask_user_question" && c.out === (entry.messages[0] as any).content[0].text)]).toEqual([what, true]);
+		expect([what, span.calls.some((c) => c.id === "q2" && c.tool === "ask_user_question" && c.out === entry.messages[0].content[0].text)]).toEqual([what, true]);
 	}
 	const empty = { cancelled: false, answers: [{ questionIndex: 0, question: "Label?", kind: "option", answer: "" }, { questionIndex: 1, question: "Else?", kind: "custom", answer: "ship it" }] };
 	const emptyText = 'User has answered your questions: "Label?"="". "Else?"="ship it". Some answers were typed by the user instead of picked from your options. If a typed answer asks a question or asks you to explain something, answer it in visible message text, not only in your thinking, before you continue or ask more questions. You can now continue with the user\'s answers in mind.';
@@ -839,7 +844,7 @@ test("what the user answered through a question tool is the user's own words, an
 test("a durable agent statement the record does not hold is appended word for word", async () => {
 	const said = "The river test failed because the bank offset was applied twice in src/water.ts.";
 	const withReport: SpanEntry[] = [...entries, { id: "a10", messages: [{ role: "assistant", content: [{ type: "text", text: `${said} Validation is still running.\nI will run the remaining checks next, then report back.` }] }] }];
-	const repairing: Judge = async (reqs) => reqs.map((r) => ({ finding: 0.05, covered: 0.9, durable: /failed because/.test(JSON.stringify(r.state)) ? 0.9 : 0.1, interim: String(r.state.line).startsWith("Validation is still running") ? 0.97 : 0.2, held: /bank offset/.test(String((r.state as any).record)) ? 0.9 : 0.1 }));
+	const repairing: Judge = async (reqs) => reqs.map((r) => ({ finding: 0.05, covered: 0.9, durable: /failed because/.test(JSON.stringify(r.state)) ? 0.9 : 0.1, interim: String(r.state.line).startsWith("Validation is still running") ? 0.97 : 0.2, held: /bank offset/.test(String(r.state.record)) ? 0.9 : 0.1 }));
 	const missed = await compactSpan({ entries: withReport }, { judge: repairing, reason: reasonWith(SOME) }, { cwd: "/w" });
 	expect(missed.stats.repaired).toBe(1);
 	const down = await compactSpan({ entries: withReport }, { judge: async (reqs) => reqs.map(() => undefined), reason: reasonWith(SOME) }, { cwd: "/w" });
@@ -860,9 +865,9 @@ test("a durable agent statement the record does not hold is appended word for wo
 test("the record is fitted before it is checked, so no statement rests on an item about to leave", async () => {
 	const said = "The river test failed because the bank offset was applied twice in src/water.ts.";
 	const report = (id: string, text: string) => ({ id, messages: [{ role: "assistant", content: [{ type: "text", text }] }] });
-	const holds: Judge = async (reqs) => reqs.map((r) => ({ finding: 0.05, durable: 0.9, interim: 0.1, held: /bank offset/.test(String((r.state as any).record)) ? 0.9 : 0.1 }));
+	const holds: Judge = async (reqs) => reqs.map((r) => ({ finding: 0.05, durable: 0.9, interim: 0.1, held: /bank offset/.test(String(r.state.record)) ? 0.9 : 0.1 }));
 	const later = Array.from({ length: 6 }, (_, n) => ({ id: `x${n + 2}`, kind: "done", text: `Later work ${n}: ${"a detail of it, ".repeat(10)}`, src: [], seq: 2 } satisfies Item));
-	const prev = { ...emptyLedger(), seq: 2, nextId: 8, items: [{ id: "x1", kind: "done" as Kind, text: "Found the cause: the bank offset was applied twice.", src: [], seq: 1 }, ...later], users: [{ id: "u0", text: `The task. ${"Details of it. ".repeat(60)}`, seq: 1 }] };
+	const prev: Ledger = { ...emptyLedger(), seq: 2, nextId: 8, items: [{ id: "x1", kind: "done", text: "Found the cause: the bank offset was applied twice.", src: [], seq: 1 }, ...later], users: [{ id: "u0", text: `The task. ${"Details of it. ".repeat(60)}`, seq: 1 }] };
 	const span = [...entries, report("a10", said)];
 	const roomy = await compactSpan({ ledger: prev, entries: span }, { judge: holds, reason: reasonWith(SOME) }, { cwd: "/w" });
 	expect([roomy.stats.repaired, roomy.stats.retiredBudget, roomy.ledger.items.map((i) => i.id)]).toEqual([0, 0, ["x1", "x2", "x3", "x4", "x5", "x6", "x7", "s8"]]);
@@ -887,6 +892,7 @@ test("a long extension message is triaged like tool output, but for a finished r
 	const reason = reasonWith(SOME);
 	const asked: any[] = [];
 	const spy: Judge = async (reqs) => {
+		// SAFETY: Only triage asks finding, and the test observes the name of the call being scored.
 		asked.push(...reqs.filter((r) => "finding" in r.questions).map((r) => (r.state as any).call.tool));
 		return judge(reqs);
 	};
@@ -1108,7 +1114,7 @@ test("the list of paths takes only room the record leaves: no user message leave
 	const kept = seenPaths("/w", [{ path: "tools/fix.ts", n: 2, seq: 1 }], [{ args: {}, out: many }, { args: {}, out: many }], 9);
 	expect([kept.length, kept.some((p) => p.path === "tools/fix.ts")]).toEqual([251, true]);
 	expect(fixedChars({ ...full, paths: files.map((path) => ({ path, n: 1, seq: 1 })), pathsShown: 100 })).toBe(fixedChars(full));
-	const mixed = await compactSpan({ ledger: { ...prev, items: [{ ...old, text: "r".repeat(1400) }] }, entries: [...call("t1", "bash", { command: "ls" }, long("ok")), { id: "b1", messages: [{ role: "assistant", content: [{ type: "text", text: lines.join("\n") }] }] }] }, { judge: async (rs) => rs.map((r) => Object.fromEntries(Object.keys(r.questions).map((k) => [k, k === "held" ? (String((r.state as any).fact).includes("Check 0") ? 0.1 : 0.6) : k === "interim" ? 0.1 : 0.9]))), reason: reasonWith([{ op: "add", kind: "state", text: "Audit complete.", src: ["b1"] }]) }, { cwd: "/w", budgetChars: 5000 });
+	const mixed = await compactSpan({ ledger: { ...prev, items: [{ ...old, text: "r".repeat(1400) }] }, entries: [...call("t1", "bash", { command: "ls" }, long("ok")), { id: "b1", messages: [{ role: "assistant", content: [{ type: "text", text: lines.join("\n") }] }] }] }, { judge: async (rs) => rs.map((r) => Object.fromEntries(Object.keys(r.questions).map((k) => [k, k === "held" ? (String(r.state.fact).includes("Check 0") ? 0.1 : 0.6) : k === "interim" ? 0.1 : 0.9]))), reason: reasonWith([{ op: "add", kind: "state", text: "Audit complete.", src: ["b1"] }]) }, { cwd: "/w", budgetChars: 5000 });
 	expect([mixed.stats.notesCut > 0, mixed.summary.includes("Check 0"), mixed.summary.includes("Check 1")]).toEqual([true, true, false]);
 	expect(seenPaths("/w", [{ path: "docs/HIDE.ts", n: 2, seq: 1 }, { path: "b/c.ts", n: 2, seq: 1 }], [], 2, (t) => t.replace("HIDE", "-")).map((p) => p.path)).toEqual(["b/c.ts"]);
 });

@@ -42,8 +42,7 @@
 		"anti-slop/no-widen-then-assert": "error",
 		// Keep compact statement groups. Neither plugin should reflow the tree.
 		"anti-slop/require-readable-spacing": "off",
-		// Review casts at their boundaries rather than retrofitting 102 SAFETY markers.
-		"anti-slop/require-safety-comment-for-type-assertion": "off",
+		"anti-slop/require-safety-comment-for-type-assertion": "error",
 
 		"landmines/no-silent-catch": "error"
 	}

@@ -1,5 +1,5 @@
 import { setTimeout as sleep } from "node:timers/promises";
-import { classifyError, createTypeSafe, fanOut, noul } from "pi-typesafe";
+import { type NoulQuestion, type SystemOneRequest, classifyError, createTypeSafe, fanOut, noul } from "pi-typesafe";
 import { HardFailure, type Judge } from "./contract.ts";
 
 const BREAKER = 16;
@@ -8,6 +8,16 @@ const RETRY_MS = 1_000;
 const MAX_BYTES = 60_000;
 /** The Jev model the thresholds in pipeline.ts were set on. `PI_TYPESAFE_MODEL` overrides it. */
 export const JEV_MODEL = "jev-1.14.0";
+
+export interface ScoreReply {
+	model: string;
+	answers: Record<string, { noul: number }>;
+	usage?: { input_tokens: number | null };
+}
+
+export interface JevClient {
+	evaluate(request: SystemOneRequest<Record<string, NoulQuestion>>, options: { signal?: AbortSignal }): Promise<ScoreReply>;
+}
 
 export interface JevJudge extends Judge {
 	/** Requests sent, second attempts included. */
@@ -36,8 +46,8 @@ export interface JevJudge extends Judge {
  * request the service calls malformed: those throw, because a compaction that went on would look healthy while every
  * answer was missing.
  */
-export function jevJudge(options: { concurrency?: number; signal?: AbortSignal; maxRequests?: number; client?: Pick<ReturnType<typeof createTypeSafe>, "evaluate">; retryMs?: number; probeMs?: number } = {}) {
-	let client: Pick<ReturnType<typeof createTypeSafe>, "evaluate">;
+export function jevJudge(options: { concurrency?: number; signal?: AbortSignal; maxRequests?: number; client?: JevClient; retryMs?: number; probeMs?: number } = {}) {
+	let client: JevClient;
 	try {
 		client = options.client ?? createTypeSafe({ maxRequests: options.maxRequests ?? 1_000_000 });
 	} catch (e) {
@@ -64,6 +74,7 @@ export function jevJudge(options: { concurrency?: number; signal?: AbortSignal; 
 	let probeAt = 0;
 	let probing: Promise<void> | undefined;
 	const miss = (cause: string) => void (judge.unanswered[cause] = (judge.unanswered[cause] ?? 0) + 1);
+	// SAFETY: The callable receives every required counter below, before it can be returned or invoked.
 	const judge = (async (requests, during) => {
 		const signal = options.signal && during ? AbortSignal.any([options.signal, during]) : (options.signal ?? during);
 		const pause = (ms: number) => sleep(Math.max(0, ms), undefined, signal ? { signal } : {}).catch(() => {});
@@ -94,7 +105,7 @@ export function jevJudge(options: { concurrency?: number; signal?: AbortSignal; 
 						streak = 0;
 						judge.inputTokens += value.usage?.input_tokens ?? 0;
 						judge.model ??= value.model;
-						return Object.fromEntries(Object.entries(value.answers).map(([k, a]: [string, any]) => [k, a.noul as number]));
+						return Object.fromEntries(Object.entries(value.answers).map(([k, a]) => [k, a.noul]));
 					} catch (e) {
 						if (judge.refusal && e === judge.refusal) throw e;
 						const d = classifyError(e);
@@ -104,6 +115,7 @@ export function jevJudge(options: { concurrency?: number; signal?: AbortSignal; 
 						}
 						if (++streak >= BREAKER) probeAt = Date.now() + probeMs;
 						if (found) gaveUp = true;
+						// SAFETY: Only the diagnostic bucket uses optional provider fields; classifyError above controls retry and refusal.
 						const why: string = (e as any)?.code === "http" ? `HTTP ${(e as any).status}` : ((e as any)?.code ?? "error");
 						if (attempt > 1 || d.status !== "transient" || gaveUp) return miss(why);
 						cause = why;
@@ -120,7 +132,10 @@ export function jevJudge(options: { concurrency?: number; signal?: AbortSignal; 
 		);
 		const failed = results.flatMap((r) => (r.status === "failed" ? [r.error] : []));
 		if (judge.refusal && failed.length) throw judge.refusal;
-		const fatal = failed.find((e) => (classifyError(e) as { target?: string }).target !== "cancelled") ?? (signal?.aborted ? undefined : failed[0]);
+		const fatal = failed.find((e) => {
+			const disposition = classifyError(e);
+			return !("target" in disposition) || disposition.target !== "cancelled";
+		}) ?? (signal?.aborted ? undefined : failed[0]);
 		if (fatal !== undefined) throw new HardFailure(`Jev refused a request and will go on refusing: ${fatal instanceof Error ? fatal.message : fatal}`, "refused");
 		signal?.throwIfAborted();
 		return results.map((r) => (r.status === "succeeded" ? (r.value ?? undefined) : undefined));
