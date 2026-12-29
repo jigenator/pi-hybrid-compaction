@@ -27,6 +27,7 @@
 		]
 	},
 	"scripts": {
+		"lint": "oxlint --deny-warnings",
 		"test": "bun test && NODE_PATH=$HOME/.bun/install/global/node_modules bun test/extension.drill.ts",
 		"typecheck": "bunx -p typescript@5.9 tsc -p tsconfig.json",
 		"check:live": "node test/live-load.mjs",
@@ -49,5 +50,10 @@
 	},
 	"engines": {
 		"node": ">=22.19.0"
+	},
+	"devDependencies": {
+		"@interfere/landmines": "0.5.0",
+		"@oxlint/plugins": "1.100.0",
+		"oxlint": "1.100.0"
 	}
 }
