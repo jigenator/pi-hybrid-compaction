@@ -6,7 +6,7 @@ Work from the repository root. Use Bun 1.4.5 and Node 26.13.1 to match [lint CI]
 
 `bun install` fetches dependencies and populates `node_modules/`. Use `bun install --frozen-lockfile` to reproduce CI without updating `bun.lock`. This is enough for lint, **not** the full suite. For the current Linux test setup:
 
-- Put the checkout two directories below home. [tsconfig.json](tsconfig.json) resolves Pi and Node types through `../../.bun/install/global/node_modules`. The drills expect `@earendil-works/pi-ai` and `@earendil-works/pi-coding-agent` in Bun's global modules. They assert Pi **1.12.0** because they use private session behavior. Recheck that behavior before changing the assertion.
+- Put the checkout two directories below home. [tsconfig.json](tsconfig.json) resolves Pi through `../../.bun/install/global/node_modules`. The pinned `@types/bun` dev dependency supplies `bun:test` and pulls in Node types locally. The drills expect `@earendil-works/pi-ai` and `@earendil-works/pi-coding-agent` in Bun's global modules. They assert Pi **1.12.0** because they use private session behavior. Recheck that behavior before changing the assertion.
 - The prompt contract test imports `prompts.ts` and `markers.ts` from `$HOME/.pi/agent/npm/node_modules/@narumitw/pi-goal/src` (tested with 0.59.0). A missing installation fails the suite, not a skip.
 - Put `gitleaks` (tested with 8.30.1), `pgrep` and a POSIX shell on the test machine. The scanner is optional in use but exercised for real in the drills. Allow executable temporary files. Use a disposable temporary directory for test runs; drills create isolated agent directories and a scanner stub that can remain afterwards.
 
@@ -22,7 +22,7 @@ Source: [package scripts](package.json), [typecheck inputs](tsconfig.json) and t
 | --- | --- | --- | --- | --- |
 | 1 | Root | `bun install --frozen-lockfile` | Registry or cache; installs local packages | Locked dependency graph |
 | 2 | Root | `bun run lint` | Runs local and third-party lint code, no fixes | Oxlint defaults and [plugin policy](docs/conventions.md#lint-policy); warnings fail too |
-| 3 | Root | `bun run typecheck` | Global types above; `bunx` may fetch TypeScript 5.9; no emit | `src/*.ts`, `replay/*.ts` and the drill, not the unit file or live loader |
+| 3 | Root | `bun run typecheck` | Global Pi packages above; `bunx` may fetch TypeScript 5.9; no emit | `src/*.ts` including `src/pipeline.test.ts`, `replay/*.ts` and the drill, not the live `.mjs` loader |
 | 4 | Root | `bun run test` | Prerequisites above; in-memory sessions, scripted providers, local subprocesses, no paid calls | Bun unit suite, then offline Pi drills only if units pass |
 | 5 | Root | `npm pack --dry-run` | npm; inspect the file list, no publish | Package manifest, license, README, changelog and production `src/` only; no tests |
 
