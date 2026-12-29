@@ -3,10 +3,10 @@ import { TypeSafeIntegrationError } from "pi-typesafe";
 import { jevJudge } from "../src/judge.ts";
 import { anchors, applyOps, bootstrap, capUser, emptyLedger, fitBudget, fixedChars, type Item, type Kind, type Ledger, pathRoom, render, seenPaths, showPaths } from "../src/ledger.ts";
 import { compactSpan, HardFailure, type Judge, type Reason } from "../src/pipeline.ts";
-import { excerpt, extractSpan, fileLists, outputExcerpt, serializeSpan, type SpanEntry, statements } from "../src/span.ts";
+import { excerpt, extractSpan, fileLists, outputExcerpt, serializeSpan, type Call, type SpanEntry, statements } from "../src/span.ts";
 
 const user = (id: string, text: string): SpanEntry => ({ id, messages: [{ role: "user", content: [{ type: "text", text }] }] });
-const call = (id: string, tool: string, args: object, out: string, isError = false): SpanEntry[] => [
+const call = (id: string, tool: string, args: Call["args"], out: string, isError = false): SpanEntry[] => [
 	{ id: `a${id}`, messages: [{ role: "assistant", content: [{ type: "toolCall", id: `tc${id}`, name: tool, arguments: args }] }] },
 	{ id, messages: [{ role: "toolResult", toolCallId: `tc${id}`, toolName: tool, isError, content: [{ type: "text", text: out }] }] },
 ];
@@ -110,12 +110,11 @@ test("middle lines keep their order, count every gap and leave room for the two 
 	expect(text).not.toContain("😀");
 	let offset = 0;
 	const pieces = text.split(/\n\[… (\d+) chars omitted …\]\n/);
-	for (const [i, part] of pieces.entries()) {
-		if (i % 2) offset += Number(part);
-		else {
-			expect(part).toBe(out.slice(offset, offset + part.length));
-			offset += part.length;
-		}
+	for (let i = 0; i < pieces.length; i += 2) {
+		if (i) offset += Number(pieces[i - 1]);
+		const part = pieces[i];
+		expect(part).toBe(out.slice(offset, offset + part.length));
+		offset += part.length;
 	}
 	expect(offset).toBe(out.length);
 });
@@ -504,8 +503,10 @@ test("a refusal Jev will repeat is what the compaction fails with, even when met
 			new Promise((answer, fail) => {
 				o.signal?.addEventListener("abort", () => fail(new TypeSafeIntegrationError("aborted", "request cancelled")), { once: true });
 				if (!("durable" in body.questions || "interim" in body.questions)) return void setTimeout(() => answer({ model: "jev-test", answers: Object.fromEntries(Object.keys(body.questions).map((k) => [k, { noul: 0.1 }])) }), 20);
-				if (!refusedOnce) (refusedOnce = true), fail(new TypeSafeIntegrationError("http", "TypeSafe returned HTTP 402", 402));
-				else setTimeout(() => answer({ model: "jev-test", answers: Object.fromEntries(Object.keys(body.questions).map((k) => [k, { noul: 0.1 }])) }), 200); // the slow sibling
+				if (!refusedOnce) {
+					refusedOnce = true;
+					fail(new TypeSafeIntegrationError("http", "TypeSafe returned HTTP 402", 402));
+				} else setTimeout(() => answer({ model: "jev-test", answers: Object.fromEntries(Object.keys(body.questions).map((k) => [k, { noul: 0.1 }])) }), 200); // the slow sibling
 			}),
 	};
 	const usable: Reason = async () => ((reasoned++), { text: JSON.stringify({ ops: [{ op: "add", kind: "state", text: "Tests run with bun test.", src: ["t2"] }] }) });
@@ -651,7 +652,7 @@ test("items taken over from a summary Pi wrote are not the user's: they can be d
 	expect([second.stats.rejected, second.ledger.items.filter((i) => i.kind === "goal").map((i) => i.text)]).toEqual([[], ["Fix the river test first."]]);
 
 	// Under budget pressure a converted goal, constraint or open item leaves like a decision does, six compactions late.
-	const item = (id: string, kind: Kind, seq: number, legacy?: true): Item => ({ id, kind, text: `${id} ${"x".repeat(80)}`, src: [], seq, ...(legacy ? { legacy } : {}) });
+	const item = (id: string, kind: Kind, seq: number, legacy?: true): Item => ({ id, kind, text: `${id} ${"x".repeat(80)}`, src: [], seq, ...(legacy && { legacy }) });
 	const old = { ...emptyLedger(), seq: 9, items: [item("g1", "goal", 0, true), item("c2", "constraint", 0, true), item("o3", "open", 0, true), item("x4", "done", 0, true), item("c5", "constraint", 1), item("x6", "done", 1), item("x7", "done", 7)] };
 	expect(fitBudget(structuredClone(old), 0)).toEqual(["x4", "x6", "c2", "o3", "x7"]); // the converted goal is the only goal: it stays
 	old.items.push(item("g8", "goal", 9));
@@ -683,7 +684,7 @@ test("Jev failures that waiting will not clear stop the compaction; passing ones
 	const ok = { durable: 0.7 };
 	const down = () => new TypeSafeIntegrationError("connection", "no route");
 	let sent = 0;
-	const client = (fail: (n: number) => unknown) => ({
+	const client = (fail: (n: number) => TypeSafeIntegrationError | undefined) => ({
 		evaluate: async () => {
 			const error = fail(++sent);
 			if (error) throw error;
@@ -748,15 +749,21 @@ test("Jev failures that waiting will not clear stop the compaction; passing ones
 	// Nor is the end of the one call: its requests in flight are cancelled, the rest are not sent, and the judge goes on
 	// serving other calls.
 	let flying = 0;
-	const hangs = { evaluate: (_body: unknown, o: any) => new Promise((_, no) => (flying++, o.signal.addEventListener("abort", () => (flying--, no(new TypeSafeIntegrationError("aborted", "cancelled")))))) };
+	const full = Promise.withResolvers<void>();
+	const hangs = { evaluate: (_body: unknown, o: any) => new Promise((_, no) => {
+		o.signal.addEventListener("abort", () => {
+			flying--;
+			no(new TypeSafeIntegrationError("aborted", "cancelled"));
+		});
+		if (++flying === 4) full.resolve();
+	}) };
 	const hung = jevJudge({ client: hangs as any, concurrency: 4 });
 	const over = new AbortController();
 	const call = hung(ask(30), over.signal);
-	await new Promise((go) => setTimeout(go, 5));
+	await full.promise;
 	expect([flying, hung.requests]).toEqual([4, 4]);
 	over.abort();
 	await expect(call).rejects.toMatchObject({ name: "AbortError" });
-	await new Promise((go) => setTimeout(go, 5));
 	expect([flying, hung.requests, hung.unanswered]).toEqual([0, 4, {}]);
 });
 
@@ -804,7 +811,7 @@ test("a reply that records nothing of the agent's work is a hard failure, whatev
 
 test("output the user excluded with !! reaches no model and no record", async () => {
 	const secret = "SENTINEL-4f1c";
-	const bash = (command: string, output: string, more: object) => ({ role: "bashExecution", command, output, exitCode: 0, cancelled: false, truncated: false, ...more });
+	const bash = (command: string, output: string, more: { exitCode?: number; excludeFromContext?: boolean }) => ({ role: "bashExecution", command, output, exitCode: 0, cancelled: false, truncated: false, ...more });
 	const withBang: SpanEntry[] = [
 		...entries,
 		{ id: "b1", messages: [bash(`cat ${secret}.env`, long(`${secret} FAIL`), { excludeFromContext: true })] },
@@ -834,7 +841,7 @@ test("what the user answered through a question tool is the user's own words, an
 			{ questionIndex: 2, question: "Anything else?", kind: "custom", answer: "never force-push" },
 		],
 	};
-	const result = (id: string, more: object, d: unknown = details) => ({ id, messages: [{ role: "toolResult", toolCallId: `tc${id}`, toolName: "ask_user_question", isError: false, content: [{ type: "text", text: tool }], details: d, ...more }] });
+	const result = (id: string, more: { isError?: boolean; content?: { type: string; text: string }[] }, d: unknown = details) => ({ id, messages: [{ role: "toolResult", toolCallId: `tc${id}`, toolName: "ask_user_question", isError: false, content: [{ type: "text", text: tool }], details: d, ...more }] });
 	const asking = (id: string, qs: unknown[] = questions) => ({ id: `a${id}`, messages: [{ role: "assistant", content: [{ type: "text", text: "Two things to settle before I go on." }, { type: "toolCall", id: `tc${id}`, name: "ask_user_question", arguments: { questions: qs } }] }] });
 	const answered = "1. Keep v1 and add v2 beside it (note: but mark v1 deprecated)\n2. lint, unit\n3. never force-push\n(note: ask before deleting data)";
 	const put = "1. Which API should the client call? 2. Which checks should run on push? 3. Anything else?";
@@ -922,7 +929,7 @@ test("what the user answered through a question tool is the user's own words, an
 test("a durable agent statement the record does not hold is appended word for word", async () => {
 	const said = "The river test failed because the bank offset was applied twice in src/water.ts.";
 	const withReport: SpanEntry[] = [...entries, { id: "a10", messages: [{ role: "assistant", content: [{ type: "text", text: `${said} Validation is still running.\nI will run the remaining checks next, then report back.` }] }] }];
-	const repairing: Judge = async (reqs) => reqs.map((r) => ({ ...({ finding: 0.05, covered: 0.9 }), durable: /failed because/.test(JSON.stringify(r.state)) ? 0.9 : 0.1, interim: /^Validation is still running/.test(String((r.state as any).line)) ? 0.97 : 0.2, held: /bank offset/.test(String((r.state as any).record)) ? 0.9 : 0.1 }));
+	const repairing: Judge = async (reqs) => reqs.map((r) => ({ finding: 0.05, covered: 0.9, durable: /failed because/.test(JSON.stringify(r.state)) ? 0.9 : 0.1, interim: String(r.state.line).startsWith("Validation is still running") ? 0.97 : 0.2, held: /bank offset/.test(String((r.state as any).record)) ? 0.9 : 0.1 }));
 	const missed = await compactSpan({ entries: withReport }, { judge: repairing, reason: reasonWith(SOME) }, { cwd: "/w" });
 	expect(missed.stats.repaired).toBe(1);
 	// With Jev down nothing is appended, and every unanswered request is counted, whichever step asked it.
@@ -1063,16 +1070,18 @@ test("an over-budget record loses its oldest material first, never the current c
 	// Within budget nothing leaves, though the word-for-word log is over its quarter.
 	const roomy = structuredClone(ledger);
 	expect([fitBudget(roomy, full), roomy.users.length, roomy.users.reduce((n, u) => n + u.text.length, 0) > full / 4]).toEqual([[], 4, true]);
-	for (const cut of [100, 500, 900, 1300, full]) {
+	const checkCut = (cut: number) => {
 		const l = structuredClone(ledger);
 		const retired = fitBudget(l, full - cut);
 		expect(retired).toEqual(order.slice(0, retired.length)); // the ids that left, in the order they left
 		expect(order.filter((id) => !l.items.some((i) => i.id === id))).toEqual(retired);
 		expect(l.items.map((i) => i.id)).toEqual(expect.arrayContaining(["a9", "c1"]));
 		expect(l.users.map((u) => u.id)).toEqual(expect.arrayContaining(["u1", "u4"])); // the task and the current messages stay
-		if (cut === full) expect([retired.length, l.users.length, l.usersOmitted, render(l).includes("(2 user messages that followed are no longer quoted here")]).toEqual([8, 2, 2, true]);
-		else expect(render(l).length).toBeLessThanOrEqual(full - cut);
-	}
+		return { ledger: l, retired };
+	};
+	for (const cut of [100, 500, 900, 1300]) expect(render(checkCut(cut).ledger).length).toBeLessThanOrEqual(full - cut);
+	const { ledger: smallest, retired } = checkCut(full);
+	expect([retired.length, smallest.users.length, smallest.usersOmitted, render(smallest).includes("(2 user messages that followed are no longer quoted here")]).toEqual([8, 2, 2, true]);
 });
 
 test("the record lists the newest files and counts the rest", () => {
@@ -1127,7 +1136,7 @@ test("text bound for the decision model is redacted before it is cut or split", 
 	const run = async (redact?: (t: string) => string) => {
 		const sent: string[] = [];
 		const spy: Judge = async (reqs) => (sent.push(JSON.stringify(reqs)), reqs.map(() => ({ finding: 0.9, durable: 0.9, interim: 0.1, held: 0.1, said: 0.9 })));
-		const r = await compactSpan({ entries: span }, { judge: spy, reason: reasonWith([{ op: "add", kind: "goal", text: "Fix the river test.", src: ["u1"] }]) }, { cwd: "/w", ...(redact ? { redact } : {}) });
+		const r = await compactSpan({ entries: span }, { judge: spy, reason: reasonWith([{ op: "add", kind: "goal", text: "Fix the river test.", src: ["u1"] }]) }, { cwd: "/w", ...(redact && { redact }) });
 		return { sent: sent.join("\n"), notes: r.ledger.items.filter((i) => i.kind === "note").map((i) => i.text).join("\n"), summary: r.summary };
 	};
 	const plain = await run();
@@ -1149,7 +1158,7 @@ test("the files Pi counted are listed with those the span shows", async () => {
 });
 
 test("paths the agent used in commands are listed by code, the latest and most used first, and none twice", () => {
-	const call = (command: string, out = "", note?: true) => ({ args: { command }, out, ...(note ? { note } : {}) });
+	const call = (command: string, out = "", note?: true) => ({ args: { command }, out, ...(note && { note }) });
 	const one = seenPaths("/w", undefined, [
 		call("python3 /tmp/z/edit45.py > /dev/null && cat /w/src/a.ts", "see lib/once.ts and lib/twice.ts"),
 		call("python3 /tmp/z/edit45.py", "lib/twice.ts again"),

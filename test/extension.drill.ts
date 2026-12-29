@@ -47,7 +47,7 @@ const reply = (context: any) => {
 
 async function make(o: { settings?: Record<string, unknown>; ui?: boolean; client?: any; gitleaks?: string; deadlineMs?: number; waitMs?: number; stoppedRetryMs?: number; provider?: string; seed?: (sm: SessionManager) => void; first?: ExtensionFactory[]; also?: ExtensionFactory[] } = {}) {
 	const agentDir = mkdtempSync(join(tmpdir(), "hc-drill-"));
-	const faux = fauxProvider({ ...(o.provider ? { provider: o.provider } : {}), models: [{ id: "faux", reasoning: true, contextWindow: 200_000, maxTokens: 8_000 }, { id: "small", contextWindow: 20_000, maxTokens: 8_000 }, { id: "plain", reasoning: false, contextWindow: 400_000, maxTokens: 8_000 }] });
+	const faux = fauxProvider({ ...(o.provider && { provider: o.provider }), models: [{ id: "faux", reasoning: true, contextWindow: 200_000, maxTokens: 8_000 }, { id: "small", contextWindow: 20_000, maxTokens: 8_000 }, { id: "plain", reasoning: false, contextWindow: 400_000, maxTokens: 8_000 }] });
 	const shown: [string, string][] = [];
 	const status = new Map<string, string | undefined>();
 	// Every method Pi's own no-op UI has: Pi copies the object's own properties when it binds one.
@@ -74,11 +74,11 @@ async function make(o: { settings?: Record<string, unknown>; ui?: boolean; clien
 		session.dispose();
 		rmSync(agentDir, { recursive: true, force: true });
 	};
-	return { session, sm, faux, shown, started, status, jev, compactions, auto, done, errors: () => shown.filter(([l]) => l === "error").map(([, m]) => m) };
+	return { session, sm, faux, shown, started, status, jev, compactions, auto, done, errors: () => shown.flatMap(([l, m]) => l === "error" ? [m] : []) };
 }
 const bad = fauxAssistantMessage("I could not produce the operations."); // no JSON: an unusable reply
 
-const drills: Record<string, () => Promise<void>> = {
+const drills = {
 	"a manual compaction is committed as the hybrid record, with Pi's own boundary and the model's usage": async () => {
 		let pis: AbortSignal | undefined;
 		const d = await make({ also: [(pi) => void pi.on("session_before_compact", (event) => void (pis = event.signal))] });
@@ -888,7 +888,7 @@ const drills: Record<string, () => Promise<void>> = {
 		assert.match(crowded.shown[2][1], /^What never leaves the record \(user messages, goals, constraints, open items, file lists\) takes [\d,]+ of its 1,320 characters, so older decisions, state and notes leave it sooner\./);
 		crowded.done();
 	},
-};
+} satisfies Record<string, () => Promise<void>>;
 
 assert.equal(VERSION, "1.12.0", "these drills reach into Pi's session internals; read them against a new version before trusting them");
 const only = process.argv[2];
