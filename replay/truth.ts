@@ -49,7 +49,7 @@ for (const p of points) {
 		const old = rows.find((r) => r.point === p.n && r.record === name && r.chars === record.length && JSON.stringify(r.spans) === JSON.stringify(spans));
 		const ps: number[] = old?.held ?? (await held(pool.map((f) => f.text), record));
 		const age = (lo: number, hi: number) => ps.filter((_, i) => p.n - pool[i].span >= lo && p.n - pool[i].span <= hi);
-		if (!old) rows.push({ point: p.n, record: name, chars: record.length, facts: pool.length, spans, held: ps, missing: pool.map((f, i) => ({ ...f, p: ps[i] })).filter((x) => x.p < 0.5) });
+		if (!old) rows.push({ point: p.n, record: name, chars: record.length, facts: pool.length, spans, held: ps, missing: pool.flatMap((f, i) => ps[i] < 0.5 ? [{ ...f, p: ps[i] }] : []) });
 		console.log(`#${p.n} ${name.padEnd(34)} ${String(record.length).padStart(6)} ch | holds ${pct(ps)} of ${pool.length} | latest span ${pct(age(0, 0))} of ${age(0, 0).length} | 1-2 back ${pct(age(1, 2))} of ${age(1, 2).length} | older ${pct(age(3, 99))} of ${age(3, 99).length}`);
 		writeFileSync(saved, JSON.stringify(rows, null, 1)); // after each record: a request left unanswered twice ends the run
 	}
