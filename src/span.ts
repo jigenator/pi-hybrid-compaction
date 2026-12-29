@@ -225,7 +225,7 @@ function goalPrompt(text: string): { user?: string; note: string } | undefined {
 	if (!GOAL_MARK.test(text)) return;
 	const at = Math.max(0, text.search(GOAL_OPEN));
 	const user = text.slice(0, at).trim();
-	return { ...(user ? { user } : {}), note: `pi-goal: ${first(text.slice(at).split("\n")[0], 300)}` };
+	return { ...(user && { user }), note: `pi-goal: ${first(text.slice(at).split("\n")[0], 300)}` };
 }
 
 export function extractSpan(entries: SpanEntry[], userTools: readonly string[] = [], reportTypes: readonly string[] = []): Span {
@@ -242,8 +242,8 @@ export function extractSpan(entries: SpanEntry[], userTools: readonly string[] =
 	};
 	// What the user said in an entry whose text is counted on its own: what a record replaces is the context, once.
 	const addUser = (id: string, text: string, asked?: string) => {
-		span.users.push({ id, text, ...(asked ? { asked } : {}) });
-		span.events.push({ t: "user", id, text, ...(asked ? { asked } : {}) });
+		span.users.push({ id, text, ...(asked && { asked }) });
+		span.events.push({ t: "user", id, text, ...(asked && { asked }) });
 	};
 
 	for (const { id, messages } of entries) {
@@ -264,7 +264,7 @@ export function extractSpan(entries: SpanEntry[], userTools: readonly string[] =
 				}
 			} else if (m.role === "assistant") {
 				const blocks: any[] = Array.isArray(m.content) ? m.content : [];
-				const text = blocks.filter((b) => b.type === "text").map((b) => b.text).join("\n").trim();
+				const text = blocks.flatMap((b) => b.type === "text" ? [b.text] : []).join("\n").trim();
 				if (text) {
 					span.events.push({ t: "assistant", id, text });
 					addRaw(id, text);
@@ -378,8 +378,10 @@ export function chunks(text: string, size = 2_500): string[] {
 export function likely(fact: string, parts: string[], k = 5): number[] {
 	const words = [...new Set(fact.toLowerCase().match(/[\p{L}\p{N}]{4,}/gu) ?? [])];
 	return parts
-		.map((p, i) => ({ i, n: words.filter((w) => p.toLowerCase().includes(w)).length }))
-		.filter((x) => x.n > 0)
+		.flatMap((p, i) => {
+			const n = words.filter((w) => p.toLowerCase().includes(w)).length;
+			return n > 0 ? [{ i, n }] : [];
+		})
 		.sort((a, b) => b.n - a.n)
 		.slice(0, k)
 		.map((x) => x.i);

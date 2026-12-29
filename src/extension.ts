@@ -126,7 +126,7 @@ const SECRETS: [RegExp, string | ((match: string, ...groups: string[]) => string
 	// a file at a scale (logo@2x.png) or git's address for a remote (git@github.com:org/repo).
 	[/\b(?!git@[\w.-]+:)[\w.+-]{1,64}@[\w-]+(?:\.[\w-]+)*\.(?!(?:png|jpe?g|gif|svg|webp|avif|ico|pdf|js|mjs|ts|tsx|jsx|json|css|html?|md|txt)\b)[A-Za-z]{2,}\b/g, "[e-mail address removed]"],
 ];
-export const scrub = (text: string): string => SECRETS.reduce((t, [shape, to]) => t.replace(shape, to as string), text);
+export const scrub = (text: string): string => SECRETS.reduce((t, [pattern, to]) => t.replace(pattern, to as string), text);
 /**
  * `scrub`, and then the keys gitleaks found in this span are blanked wherever they stand. In that order: a blank has a
  * space in it, and put first into `scheme://key:password@host` it would hide the password from its rule.
@@ -233,7 +233,8 @@ export function install(pi: ExtensionAPI, deps: { client?: JevClient; gitleaks?:
 		return { enabled: c.enabled === true, model: typeof c.model === "string" && c.model ? (c.model as string) : undefined, reasoning: typeof c.reasoning === "string" ? (c.reasoning as string) : "medium" };
 	};
 
-	async function answer(event: SessionBeforeCompactEvent, ctx: ExtensionContext, signal: AbortSignal, seen: { judge?: JevJudge } = {}): Promise<SessionBeforeCompactResult | undefined> {
+	type JudgeRef = { judge?: JevJudge };
+	async function answer(event: SessionBeforeCompactEvent, ctx: ExtensionContext, signal: AbortSignal, seen: JudgeRef = {}): Promise<SessionBeforeCompactResult | undefined> {
 		handed = undefined;
 		const cfg = config();
 		const native = event.reason === "manual" && nativeOnce;
@@ -309,7 +310,7 @@ export function install(pi: ExtensionAPI, deps: { client?: JevClient; gitleaks?:
 			// As Pi's own summarizer calls a model: no cache write, a routing id of its own so the call is no part of the
 			// conversation, the user's retry settings for a provider's passing errors, and Pi's own signal for this
 			// compaction, by which the model bridges know the call for this session's summary call.
-			const options = { signal: event.signal, cacheRetention: "none" as const, sessionId: uuidv7(), ...(level !== "off" ? { reasoning: level } : {}) };
+			const options = { signal: event.signal, cacheRetention: "none" as const, sessionId: uuidv7(), ...(level !== "off" && { reasoning: level }) };
 			const context = { systemPrompt, messages: [{ role: "user" as const, content: [{ type: "text" as const, text: prompt }], timestamp: Date.now() }] };
 			// A refusal Jev met while the reasoning model was waiting to retry ends the wait: it would fail the compaction anyway.
 			const r = await retryAssistantCall(() => {
@@ -329,7 +330,7 @@ export function install(pi: ExtensionAPI, deps: { client?: JevClient; gitleaks?:
 		const jevModel = modelFromEnvironment() ?? (backend === "typesafe" ? JEV_MODEL : undefined);
 		// One judge for both attempts: they share its pool and its cap, and the second starts from what the first found
 		// out about a service that had stopped answering.
-		const judge = (seen.judge = jevJudge({ signal, concurrency: JEV_POOL, client: deps.client ?? createTypeSafe({ backend, maxRequests: MAX_JEV_REQUESTS, ...(jevModel ? { model: jevModel } : {}) }) }));
+		const judge = (seen.judge = jevJudge({ signal, concurrency: JEV_POOL, client: deps.client ?? createTypeSafe({ backend, maxRequests: MAX_JEV_REQUESTS, ...(jevModel && { model: jevModel }) }) }));
 
 		// Without gitleaks the shapes above still stand, as they did before it was added; the report says it did not run.
 		let unscanned: string | undefined;
@@ -340,7 +341,7 @@ export function install(pi: ExtensionAPI, deps: { client?: JevClient; gitleaks?:
 		for (let attempt = 1; ; attempt++) {
 			let r: Awaited<ReturnType<typeof compactSpan>>;
 			try {
-				r = await compactSpan(input, { judge: scrubbed(judge, redact), reason }, { cwd: ctx.cwd, signal, budgetChars, transcriptChars, redact, ...(event.customInstructions ? { focus: event.customInstructions } : {}) });
+				r = await compactSpan(input, { judge: scrubbed(judge, redact), reason }, { cwd: ctx.cwd, signal, budgetChars, transcriptChars, redact, ...(event.customInstructions && { focus: event.customInstructions }) });
 			} catch (e) {
 				// A second attempt only for a reply that could not be used. Anything else would fail the same way again.
 				if (attempt === 1 && !signal.aborted && e instanceof HardFailure && e.kind === "reply") continue;
@@ -379,7 +380,7 @@ export function install(pi: ExtensionAPI, deps: { client?: JevClient; gitleaks?:
 					summary: r.summary,
 					firstKeptEntryId: preparation.firstKeptEntryId,
 					tokensBefore: preparation.tokensBefore,
-					...(usage ? { usage } : {}),
+					...(usage && { usage }),
 					// Counts only: what a model wrote and code refused is not kept.
 					details: { format: FORMAT, ledger: r.ledger, hybrid: { model: name, reasoning: level, attempts: attempt, budgetChars, jev: { host: backendHost(backend), model: judge.model, requests: judge.requests, retried: judge.retried, unanswered: judge.unanswered }, stats: { ...s, rejected: s.rejected.length, demoted: s.demoted.length } } },
 				},
@@ -391,10 +392,10 @@ export function install(pi: ExtensionAPI, deps: { client?: JevClient; gitleaks?:
 		const late = new AbortController();
 		const timer = setTimeout(() => late.abort(), deadlineMs);
 		const deadline = late.signal;
-		const seen: { judge?: JevJudge } = {};
+		const seen: JudgeRef = {};
 		try {
 			const work = answer(event, ctx, AbortSignal.any([event.signal, deadline]), seen);
-			work.catch(() => {}); // it can fail after this handler has stopped waiting for it
+			// The race observes a rejection from work even after the deadline wins.
 			return await Promise.race([work, new Promise<never>((_, fail) => deadline.addEventListener("abort", () => fail(deadline.reason), { once: true }))]);
 		} catch (e) {
 			// Pi runs its own compaction when a handler throws, so nothing leaves this block but a cancellation.

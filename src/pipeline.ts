@@ -343,11 +343,15 @@ async function compact(input: Input, deps: { judge: Judge; reason: Reason }, opt
 		);
 		rules.forEach((r, n) => {
 			const p = r.lifts ? answers[n]?.lifted : answers[n]?.said;
-			if (p === undefined) jevMissing++;
 			// Unanswered counts as not said and not lifted: nothing becomes the user's instruction, and none of the user's
 			// instructions leaves, unchecked.
-			if (r.lifts) p !== undefined && p >= opt.liftAt && (liftsJudged++, lifted.set(r.op, (lifted.get(r.op) ?? new Set()).add(r.lifts.id)));
-			else if (p !== undefined && p >= opt.saidAt) said.add(r.op);
+			if (p === undefined) jevMissing++;
+			else if (r.lifts) {
+				if (p >= opt.liftAt) {
+					liftsJudged++;
+					lifted.set(r.op, (lifted.get(r.op) ?? new Set()).add(r.lifts.id));
+				}
+			} else if (p >= opt.saidAt) said.add(r.op);
 		});
 	});
 	const applied: ApplyResult = await lap("apply", () => applyOps(ledger, ops, { ...ctx, said, lifted }));
@@ -357,7 +361,7 @@ async function compact(input: Input, deps: { judge: Judge; reason: Reason }, opt
 	// and the notes recorded, and the notes only if Jev answered. Whether one item or twenty were due is not judged here.
 	if (!applied.touched.size && span.events.some((e) => e.t === "assistant" || (e.t === "call" && !e.call.note)))
 		throw new HardFailure(`the reasoning model's reply recorded nothing of the span (${ops.length} operations, ${refused} failed validation)`, "reply");
-	ledger.users.push(...span.users.map((u) => ({ ...u, seq: ledger.seq, ...(answered.get(u.id) ? { agent: answered.get(u.id) } : {}) })));
+	ledger.users.push(...span.users.map((u) => ({ ...u, seq: ledger.seq, ...(answered.get(u.id) && { agent: answered.get(u.id) }) })));
 	Object.assign(ledger, fileLists(opt.cwd, ledger, { modified: [...(input.files?.modified ?? []), ...span.modified], read: [...(input.files?.read ?? []), ...span.read] }));
 	ledger.paths = seenPaths(opt.cwd, ledger.paths, span.calls, ledger.seq, dim);
 	ledger.pathsShown = 0; // until the rest of the record is settled
