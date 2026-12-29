@@ -2,7 +2,7 @@
 
 ## Project profile
 
-Target standard for this single-package, strict TypeScript Pi extension. Survey at `baffeb1`: manifest, compiler and lint configuration, CI, the six `src/` modules, replay consumers and representative tests. Not a dependency audit or a live run. Use [Contributing](../CONTRIBUTING.md) for exact commands and prerequisites. **Review** means a human check, not an automated gate. Existing gaps are listed below.
+Target standard for this single-package, strict TypeScript Pi extension. Scope: manifest, compiler and lint configuration, CI, `src/` modules, replay consumers and representative tests. Not a dependency audit or a live run. Use [Contributing](../CONTRIBUTING.md) for exact commands and prerequisites. **Review** means a human check, not an automated gate. Existing gaps are listed below.
 
 ## Engineering principles
 
@@ -15,9 +15,9 @@ Target standard for this single-package, strict TypeScript Pi extension. Survey 
 
 ## Module and dependency rules
 
-Follow the [module map](architecture.md#system-and-module-map). Import named capabilities from their owning relative `.ts` module and use type-only imports for types, as `ledger.ts` imports `type Call`, `first` and `last` from `./span.ts`. The Pi entry point is the default export of `extension.ts`, not a barrel of helpers.
+Follow the [module map](architecture.md#system-and-module-map). Import named capabilities from their owning relative `.ts` module and use type-only imports for types, as `operations.ts` imports `type Item` and `oneLine` from `./items.ts`. The Pi entry point is the default export of `extension.ts`, not a barrel of helpers.
 
-- Keep Pi UI, credentials, subprocesses, process exit and replay file writes out of reusable compaction decisions. Inject `Judge` and `Reason`; `judge.ts` already imports `HardFailure` from the pipeline. Importing the adapter back would create a cycle. **Review:** trace imports both ways, including replay; pass collaborators explicitly, not via a new `shared` module.
+- Keep Pi UI, credentials, subprocesses, process exit and replay file writes out of reusable compaction decisions. Inject `Judge` and `Reason`; the pipeline and `judge.ts` both use `HardFailure` from `contract.ts`. Keep dependencies on the adapter out of both the pipeline and the contract. **Review:** trace imports both ways, including replay; pass collaborators explicitly, not via a new `shared` module.
 - Use declared package APIs for runtime dependencies. Don't depend on private Pi session methods in production. **Review:** compare imports to `package.json`; keep any private compatibility probes isolated in version-checked tests.
 
 ## Placement and naming
@@ -75,4 +75,4 @@ These are proposed next changes and checks, **not implemented gates**.
 | Some provider messages reach `ctx.ui.notify` through `e.message`; pattern blanking is incomplete. | Define safe diagnostics at the provider boundary without losing failure kind, service or useful status. | Inject a sentinel in an error and inspect UI, saved details and retry outcome. |
 | `readLedger`, tool handling and reply processing still use `any` and casts; replay trusts a parsed seed ledger. | Narrow one boundary at a time and validate a seed before continuing a chain, without relaxing old-format checks. | Exercise malformed fields, duplicates, future versions and mismatched summary text using synthetic records. |
 | A clean install lacks global types, Pi and pi-goal. Units aren't typechecked; drills depend on a private Pi method and timed waits. | Make test prerequisites reproducible and explicit, then typecheck units and use observable completion where possible. | In a clean environment, run all suites with no skips and compare counts before extending CI. |
-| Replay imports the Pi hook for redaction and model defaults and repeats live context arithmetic. | When either policy changes, isolate just the common calculation or redaction behavior; keep focus costs, file sources and scan failures explicit per caller. | Compare live and replay budgets with and without prior memory and focus, plus redaction before truncation. |
+| Replay shares redaction and the Jev default but repeats live context arithmetic. | When either policy changes, isolate just the common calculation; keep focus costs, file sources and scan failures explicit per caller. | Compare live and replay budgets with and without prior memory and focus, plus redaction before truncation. |

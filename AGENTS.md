@@ -23,8 +23,8 @@ Scan the map below and the [decision index](docs/decisions/README.md). Read each
 
 | Change | Start here | Boundary |
 | --- | --- | --- |
-| Evidence excerpt | `src/span.ts` | Check both triage and transcript; their redaction differs. |
-| Source or retention rule | `src/ledger.ts` | Check callers in `src/pipeline.ts` and the persisted format. |
+| Evidence excerpt | `src/excerpt.ts` | Check both triage and transcript; their redaction differs. |
+| Source or retention rule | `src/operations.ts`, `src/budget.ts` | Check callers in `src/pipeline.ts` and the persisted format. |
 | Provider refusal or cancellation | `src/judge.ts`, `src/pipeline.ts` | Only `src/extension.ts` translates the live outcome to Pi. |
 
 ## Implement and verify

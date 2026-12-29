@@ -1,6 +1,6 @@
 import type { JsonValue } from "pi-typesafe";
+import { argText, excerpt, first, outputExcerpt } from "./excerpt.ts";
 import { isObject, isText } from "./guards.ts";
-import { isAbsolute, relative, resolve } from "node:path";
 
 /** One projected session entry: the raw entry id and the model-visible messages it contributes. */
 export type SpanEntry = {
@@ -9,7 +9,7 @@ export type SpanEntry = {
 };
 
 /** inline: small enough to show whole. evidence: excerpt shown. routine: one line, output left in the session file. */
-export type CallClass = "inline" | "evidence" | "routine";
+type CallClass = "inline" | "evidence" | "routine";
 
 export interface Call {
 	/** Entry id of the tool result; this is what ledger items cite. */
@@ -25,7 +25,7 @@ export interface Call {
 }
 
 /** `asked` on a user event gives the agent's question, not part of the user's answer. */
-export type SpanEvent =
+type SpanEvent =
 	| { t: "user" | "assistant" | "note"; id: string; text: string; asked?: string }
 	| { t: "call"; call: Call };
 
@@ -44,8 +44,7 @@ export interface Span {
 /** What Pi counts an image as when it estimates context (`ESTIMATED_IMAGE_CHARS` in its compaction code). */
 export const IMAGE_CHARS = 4800;
 
-/** Outputs this small go to the reasoning model whole; triage would cost more than it saves. */
-export const INLINE_CHARS = 300;
+const INLINE_CHARS = 300;
 
 const textOf = (content: JsonValue | undefined): string =>
 	isText(content)
@@ -56,69 +55,6 @@ const textOf = (content: JsonValue | undefined): string =>
 				return b.type === "text" && "text" in b ? b.text : b.type === "image" ? "[image]" : "";
 			}).filter(Boolean).join("\n")
 			: "";
-
-/** The first or last `n` characters, never half of a two-unit character: some model APIs refuse a request that holds one. */
-export const first = (s: string, n: number): string => s.slice(0, n).replace(/[\uD800-\uDBFF]$/, "");
-export const last = (s: string, n: number): string => (n > 0 ? s.slice(-n).replace(/^[\uDC00-\uDFFF]/, "") : "");
-
-const omitted = (n: number) => n ? `\n[… ${n} chars omitted …]\n` : "";
-export const excerpt = (s: string, head: number, tail: number): string =>
-	s.length <= head + tail + 60 ? s : first(s, head) + omitted(s.length - head - tail) + last(s, tail);
-
-const failure = /\b(?:fail(?:s|ed|ing|ures?)?|fatal|panic(?:ked)?|traceback|assertion|\w{0,40}(?:errors?|exceptions?)|exit(?:ed)?(?: with)?(?:[ _-]?(?:code|status))?[:= ]{1,4}-?[1-9]\d{0,9})\b/gi;
-const detail = /\b(?:warn(?:ings?)?|expected|received)\b/gi;
-const success = /\b(?:pass(?:ed)?|verified|succeeded)\b/gi;
-
-/** Jev can take 600 extra characters. In the transcript the middle comes out of the two ends, half from each. */
-export function outputExcerpt(s: string, head: number, tail: number, extra = 0): string {
-	const plain = excerpt(s, head, tail);
-	if (plain === s) return plain;
-	const room = extra || Math.min(1000, (head + tail) / 2);
-	const marker = omitted(s.length).length;
-	let used = 2 * marker + 1;
-	const seen = new Set<string>();
-	let middle = "", start = 0, end = 0;
-	for (const pattern of [failure, detail, success]) {
-		let context = 0;
-		for (const { 0: line, index } of s.matchAll(/[^\r\n\u2028\u2029]+/g)) {
-			const left = room - used - (middle ? marker : 0) - 1;
-			if (index >= s.length - tail || left < 40) break;
-			if (index + line.length <= head) continue;
-			pattern.lastIndex = 0;
-			let hit = pattern.exec(line);
-			while (hit && index + pattern.lastIndex <= head) hit = pattern.exec(line);
-			if (hit && index + hit.index >= s.length - tail) hit = null;
-			if (hit) context = 2;
-			else if (!context) continue;
-			else context--;
-			if (seen.has(line)) continue;
-			seen.add(line);
-
-			const limit = Math.min(hit ? 280 : 100, left);
-			const at = hit && line.length > limit ? hit.index - last(line.slice(0, hit.index), Math.floor(limit / 3)).length : 0;
-			const text = first(line.slice(at), limit);
-			const gap = middle ? s.slice(end, index + at) : "";
-			const join = gap.length <= 2 && !gap.trim() ? gap : omitted(gap.length);
-			if (!middle) start = index + at;
-			middle += join + text;
-			end = index + at + text.length;
-			used += join.length + text.length + 1;
-		}
-		if (middle) break;
-	}
-	if (!middle) return plain;
-	const cut = extra ? 0 : Math.ceil(used / 2);
-	const top = first(s, Math.min(head - cut, start));
-	const bottom = last(s, Math.min(tail - cut, s.length - end));
-	return top + omitted(start - top.length) + middle + omitted(s.length - bottom.length - end) + bottom;
-}
-
-/** The one argument that identifies a call, e.g. the command or the path. `redact` is applied before it is cut to `max`. */
-export function argText(tool: string, args: Record<string, JsonValue>, max: number, redact: (text: string) => string = (s) => s): string {
-	const main = args.command ?? args.path ?? args.code ?? args.query ?? args.url ?? args.task;
-	const s = isText(main) ? main : JSON.stringify(args);
-	return excerpt(redact(s.replace(/\s+/g, " ").trim()), max, 0).replace(/\n/g, " ");
-}
 
 function answers(details: any, shown: string, args: any): { text: string; asked: string } | undefined {
 	if (!Array.isArray(details?.answers) || details.cancelled !== false || !shown.startsWith(ANSWERED)) return;
@@ -180,7 +116,7 @@ function goalPrompt(text: string): { user?: string; note: string } | undefined {
 	return { ...(user && { user }), note: `pi-goal: ${first(text.slice(at).split("\n")[0], 300)}` };
 }
 
-/** Project entries into a span. Only `userTools` can contribute user answers; `reportTypes` bypass triage as evidence. */
+/** Project entries into a span. Only `userTools` can contribute user answers; `reportTypes` bypass triage as evidence. Outputs up to 300 characters go whole; triage would cost more than it saves. */
 export function extractSpan(entries: SpanEntry[], userTools: readonly string[] = [], reportTypes: readonly string[] = []): Span {
 	const span: Span = { events: [], users: [], calls: [], raw: new Map(), modified: [], read: [], images: 0 };
 	const pending = new Map<string, { tool: string; args: Record<string, JsonValue>; entry: string }>();
@@ -254,86 +190,6 @@ export function extractSpan(entries: SpanEntry[], userTools: readonly string[] =
 	unanswered();
 	return span;
 }
-
-/**
- * Every file the agent changed or read, newest first, counted as Pi counts them: scratch files and files outside the
- * workspace included, because later work went back to them. A file read and later changed is listed as changed only.
- */
-export function fileLists(cwd: string, prev: { modified: string[]; read: string[] }, span: Pick<Span, "modified" | "read">) {
-	const norm = (p: string) => {
-		const abs = isAbsolute(p) ? resolve(p) : resolve(cwd, p);
-		const rel = relative(cwd, abs);
-		return rel && !rel.startsWith("..") ? rel : abs;
-	};
-	const modified = [...new Set([...span.modified.toReversed(), ...prev.modified].map(norm))];
-	const read = [...new Set([...span.read.toReversed(), ...prev.read].map(norm))].filter((p) => !modified.includes(p));
-	return { modified, read };
-}
-
-/**
- * The agent's own messages, one statement per line; these are what the repair step checks the record against.
- * Fenced code is skipped and a table stays whole: a single row or a line of code means nothing on its own.
- * `redact` is applied to a message before it is split, so a credential spread over several lines is blanked whole.
- */
-export function statements(span: Span, redact: (text: string) => string = (s) => s): { id: string; text: string }[] {
-	const seen = new Set<string>();
-	const out: { id: string; text: string }[] = [];
-	for (const e of span.events) {
-		if (e.t !== "assistant") continue;
-		const units: string[] = [];
-		let fenced = false;
-		let table = false;
-		for (const raw of redact(e.text).split(/\r?\n|[\r\v\f\u0085\u2028\u2029]/)) {
-			const line = raw.trim();
-			if (line.startsWith("```")) fenced = !fenced;
-			else if (fenced) continue;
-			else if (line.startsWith("|") && table) units[units.length - 1] += `\n${line}`;
-			else units.push(line.replace(/^([-*]|\d+\.)\s+/, ""));
-			table = !fenced && line.startsWith("|");
-		}
-		for (const u of units) if (u.length >= 40 && !u.startsWith("```") && !seen.has(u) && seen.add(u)) out.push({ id: e.id, text: u.length > 800 ? `${first(u, 800)} […]` : u });
-	}
-	return out;
-}
-
-/**
- * Split text on line breaks into pieces small enough for Jev to find a fact in. Measured on 50 notes that were in a
- * record word for word: found in 20% of cases with 20,000-character pieces, 92% at 8,000 and 100% at 2,500.
- */
-export function chunks(text: string, size = 2_500): string[] {
-	const out: string[] = [];
-	let cur = "";
-	for (const line of text.split("\n")) {
-		if (cur.length + line.length > size && cur) {
-			out.push(cur);
-			cur = "";
-		}
-		cur += `${line}\n`;
-	}
-	return cur.trim() ? [...out, cur] : out;
-}
-
-/**
- * The pieces most likely to hold a fact, by shared words, so the live check asks Jev about a few pieces and not all.
- * A paraphrase sharing no words with its piece is missed and counts as not held, which errs toward keeping the fact.
- */
-export function likely(fact: string, parts: string[], k = 5): number[] {
-	const words = [...new Set(fact.toLowerCase().match(/[\p{L}\p{N}]{4,}/gu) ?? [])];
-	return parts
-		.flatMap((p, i) => {
-			const n = words.filter((w) => p.toLowerCase().includes(w)).length;
-			return n > 0 ? [{ i, n }] : [];
-		})
-		.sort((a, b) => b.n - a.n)
-		.slice(0, k)
-		.map((x) => x.i);
-}
-
-export const DURABLE = "`line` records something that will still be true and worth knowing after the current step is finished: a result, a decision and its reason, a measurement, a verified outcome, a failure and its cause, or a fact about the code, data or environment";
-export const INTERIM = "`line` only says what is being done right now or will be done next, that something is still running or pending, or that the reader need not act";
-export const HELD = "The information stated in `fact` is also present in `record`; the wording may differ";
-export const SAID = "In `said`, each `user` text is the user's own words and each `agent` text is what the agent had just told them. Going by the user's own words, the user asked for, chose, agreed to or complained about what `rule` records";
-export const LIFTED = "In `said`, each `user` text is the user's own words and each `agent` text is what the agent had just told them. Going by the user's own words, the user asked for something that `rule` forbids or holds back, or said that `rule` itself is over, reversed, replaced or no longer wanted. When the user ends a rule without naming it, it is `rule` only if the agent's words just before, or the rest of the user's words, were about `rule` and no other rule. `others` are the user's other rules: words that end one of those do not end `rule`";
 
 /**
  * The span as the reasoning model reads it.

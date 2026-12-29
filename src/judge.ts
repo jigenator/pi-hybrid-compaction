@@ -1,11 +1,13 @@
 import { setTimeout as sleep } from "node:timers/promises";
 import { classifyError, createTypeSafe, fanOut, noul } from "pi-typesafe";
-import { HardFailure, type Judge } from "./pipeline.ts";
+import { HardFailure, type Judge } from "./contract.ts";
 
 const BREAKER = 16;
 const PROBE_MS = 5_000;
 const RETRY_MS = 1_000;
 const MAX_BYTES = 60_000;
+/** The Jev model the thresholds in pipeline.ts were set on. `PI_TYPESAFE_MODEL` overrides it. */
+export const JEV_MODEL = "jev-1.14.0";
 
 export interface JevJudge extends Judge {
 	/** Requests sent, second attempts included. */

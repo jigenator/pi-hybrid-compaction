@@ -6,10 +6,14 @@ import { join } from "node:path";
 import { fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-works/pi-ai";
 import { createAgentSession, DefaultResourceLoader, type ExtensionFactory, SessionManager, SettingsManager, VERSION } from "@earendil-works/pi-coding-agent";
 import { TypeSafeIntegrationError } from "pi-typesafe";
-import { FORMAT, install, readLedger, scrub, scrubbed, scrubKeys } from "../src/extension.ts";
+import { HardFailure } from "../src/contract.ts";
+import { install } from "../src/extension.ts";
 import { findKeys } from "../src/gitleaks.ts";
-import { emptyLedger, HEADER, type Ledger, render, seenPaths } from "../src/ledger.ts";
-import { HardFailure } from "../src/pipeline.ts";
+import { emptyLedger, type Ledger } from "../src/ledger.ts";
+import { seenPaths } from "../src/paths.ts";
+import { FORMAT, readLedger } from "../src/record.ts";
+import { scrub, scrubbed, scrubKeys } from "../src/redaction.ts";
+import { HEADER, render } from "../src/render.ts";
 
 const cwd = process.cwd();
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));

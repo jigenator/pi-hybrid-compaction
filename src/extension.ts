@@ -1,16 +1,18 @@
-import type { JsonValue } from "pi-typesafe";
-import { isBoolean, isNumber, isObject, isText } from "./guards.ts";
 import { clampThinkingLevel, retryAssistantCall, uuidv7 } from "@earendil-works/pi-ai";
 import { buildSessionProjection, estimateTokens, type ExtensionAPI, type ExtensionContext, type SessionBeforeCompactEvent, type SessionBeforeCompactResult } from "@earendil-works/pi-coding-agent";
 import { authState, backendFromEnvironment, backendHost, createTypeSafe, describeAuth, modelFromEnvironment } from "pi-typesafe";
+import type { JsonValue } from "pi-typesafe";
+import { HardFailure, type Reason } from "./contract.ts";
 import { findKeys } from "./gitleaks.ts";
-import { type JevJudge, jevJudge } from "./judge.ts";
-import { HEADER, isPath, KINDS, type Ledger, PATHS_KEPT, PATHS_SHOWN, plainPath, render } from "./ledger.ts";
-import { compactSpan, DEFAULTS, HardFailure, type Judge, MIN_TARGET, type Reason } from "./pipeline.ts";
+import { isBoolean, isNumber, isObject, isText } from "./guards.ts";
+import { JEV_MODEL, type JevJudge, jevJudge } from "./judge.ts";
+import { compactSpan, DEFAULTS, MIN_TARGET } from "./pipeline.ts";
+import { FORMAT, readLedger } from "./record.ts";
+import { scrubbed, scrubKeys } from "./redaction.ts";
+import { HEADER, plainPath, render } from "./render.ts";
 
 const BUDGET_SHARE = 0.2;
-/** The Jev model the thresholds in pipeline.ts were set on. `PI_TYPESAFE_MODEL` overrides it. */
-export const JEV_MODEL = "jev-1.14.0";
+
 const MAX_JEV_REQUESTS = 20_000;
 const JEV_POOL = 24;
 const DEADLINE_MS = 15 * 60_000;
@@ -34,75 +36,6 @@ const pick = (ctx: ExtensionContext, named: string | undefined) => {
 };
 const missing = (named: string | undefined) => `the model named in the hybridCompaction setting, ${named}, is not available`;
 type JevClient = NonNullable<NonNullable<Parameters<typeof jevJudge>[0]>["client"]>;
-
-const SECRETS: [RegExp, string | ((match: string, ...groups: string[]) => string)][] = [
-	[/-----BEGIN [A-Z ]*PRIVATE KEY-----(?:[\s\S]{0,8000}?-----END [A-Z ]*PRIVATE KEY-----|(?:(?:\s|\\[nr])*[A-Za-z0-9+/=]{16,})*)/g, "[private key removed]"],
-	[/\b(?:sk-[\w-]{20,}|[sr]k_(?:live|test)_\w{16,}|gh[pousr]_\w{30,}|github_pat_\w{30,}|glpat-[\w-]{20,}|npm_\w{36}|xox[abprs]-[\w-]{10,}|AKIA[0-9A-Z]{16}|AIza[\w-]{35})|(?<![\w-])(?:eyJ[\w-]{10,}\.[\w-]{10,}|[MNO][\w-]{23,27}\.[\w-]{6})\.[\w-]{10,}|\bhttps:\/\/hooks\.slack\.com\/(?:services|workflows|triggers)\/[\w/-]+/g, "[secret removed]"],
-	[/\b(bearer\s+)[\w.~+/-]{16,}=*/gi, "$1[secret removed]"],
-	[/\b([Bb][Aa][Ss][Ii][Cc]\s+)(?=[a-z]{0,200}[A-Z0-9+/][a-z]{0,200}[A-Z0-9+/=])[A-Za-z0-9+/]{8,}={0,2}(?![\w.~-])/g, "$1[secret removed]"],
-	[/\b([a-z][a-z0-9+.-]{0,30}:\/\/[^\s/:@]*:)[^\s/@]+@/gi, "$1[secret removed]@"],
-	[/((?:api[_-]?key|secret|token(?!s|iz)|passw(?:or)?d)\w{0,60}["']?\s*[:=]\s*["']?)(?=[^\s"',;]{0,200}\d)(?!\d+(?:[\s"',;]|$))[^\s"',;]{8,}/gi, "$1[secret removed]"],
-	[/(passw(?:or)?d\w{0,30}["']?\s*[:=]\s*")(?=((?:[^"\\\n]+|\\.)*))\2(?=")/gi, (m: string, name: string, value: string) => (value.length >= 6 ? `${name}[secret removed]` : m)],
-	[/(passw(?:or)?d\w{0,30}["']?\s*[:=]\s*')(?=((?:[^'\\\n]+|\\.)*))\2(?=')/gi, (m: string, name: string, value: string) => (value.length >= 6 ? `${name}[secret removed]` : m)],
-	[/\b([A-Z_]{0,40}PASSW(?:OR)?D[A-Z_]{0,40}=)[^\s"']{6,}/g, "$1[secret removed]"],
-	[/\b(?!git@[\w.-]+:)[\w.+-]{1,64}@[\w-]+(?:\.[\w-]+)*\.(?!(?:png|jpe?g|gif|svg|webp|avif|ico|pdf|js|mjs|ts|tsx|jsx|json|css|html?|md|txt)\b)[A-Za-z]{2,}\b/g, "[e-mail address removed]"],
-];
-export const scrub = (text: string): string => SECRETS.reduce((t, [pattern, to]) => t.replace(pattern, to as string), text);
-/**
- * `scrub`, and then the keys gitleaks found in this span are blanked wherever they stand. In that order: a blank has a
- * space in it, and put first into `scheme://key:password@host` it would hide the password from its rule.
- */
-export function scrubKeys(keys: string[]): (text: string) => string {
-	const any = keys.length ? new RegExp(keys.map((k) => k.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|"), "g") : undefined;
-	return (text) => (any ? scrub(text).replace(any, "[secret removed]") : scrub(text));
-}
-function scrubAll(v: Record<string, JsonValue>, redact: typeof scrub): Record<string, JsonValue>;
-function scrubAll(v: JsonValue, redact: typeof scrub): JsonValue;
-function scrubAll(v: JsonValue, redact: typeof scrub): JsonValue {
-	return isText(v) ? redact(v) : Array.isArray(v) ? v.map((x) => scrubAll(x, redact)) : isObject(v) ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, scrubAll(x, redact)])) : v;
-}
-export const scrubbed = (judge: Judge, redact = scrub): Judge =>
-	Object.defineProperty((requests: Parameters<Judge>[0], signal?: AbortSignal) => judge(requests.map((r) => ({ ...r, state: scrubAll(r.state, redact) })), signal), "refusal", { get: () => judge.refusal });
-
-/**
- * The version of `render` a record was written with, stored beside its ledger, and raised with every change to what a
- * ledger renders as. A record is continued only when it is held to the exact text it renders as: this format, and
- * format 2, which the first installed copy wrote. Format 1 was written only by replays.
- */
-export const FORMAT = 3;
-
-/**
- * The ledger an earlier compaction stored, checked before it is built on: a session file can be edited, cut short or
- * written by another version of this code. It must be whole, and it must be the ledger of `summary`, the record the
- * agent has been reading: rendered, it gives that text again. A record of another format, or of none, is refused.
- */
-export function readLedger(details: { ledger?: unknown; format?: unknown } | undefined, summary: string | undefined): Ledger {
-	const l = details?.ledger;
-	const format = details?.format;
-	if (isNumber(format) && Number.isSafeInteger(format) && format > FORMAT) throw new HardFailure(`the record in this session was written in format ${format}, which this copy of hybrid compaction (format ${FORMAT}) cannot read`);
-	const whole = (n: unknown): n is number => isNumber(n) && Number.isSafeInteger(n) && n >= 0 && n < 2 ** 40;
-	const maybe = <T>(v: T | undefined, is: (v: T) => boolean) => v === undefined || is(v);
-	const valid = (l: unknown): l is Ledger => {
-		if (!isObject(l) || !("v" in l) || l.v !== 1 || !("seq" in l) || !whole(l.seq) || !("nextId" in l) || !whole(l.nextId) || l.nextId < 1 || !("retired" in l) || !whole(l.retired)) return false;
-		const { seq, nextId } = l;
-		const paths = "paths" in l ? l.paths : undefined;
-		return (!("usersOmitted" in l) || maybe(l.usersOmitted, whole)) && (!("lastSaid" in l) || maybe(l.lastSaid, isText))
-			&& "items" in l && Array.isArray(l.items) && "users" in l && Array.isArray(l.users)
-			&& "modified" in l && Array.isArray(l.modified) && "read" in l && Array.isArray(l.read)
-			&& l.items.every((i: any) =>
-				isText(i?.id) && /^[a-z][1-9]\d*$/.test(i.id) && Number(i.id.slice(1)) < nextId && KINDS.includes(i.kind) && isText(i.text) && Array.isArray(i.src) && i.src.every(isText)
-				&& whole(i.seq) && i.seq <= seq && maybe(i.status, (v) => v === "passed" || v === "failed" || v === "unverified") && maybe(i.legacy, (v) => v === true) && !(i.legacy && i.src.length))
-			&& new Set(l.items.map((i: any) => i.id)).size === l.items.length
-			&& l.users.every((u: any) => isText(u?.id) && isText(u.text) && maybe(u.seq, (n) => whole(n) && n <= seq) && maybe(u.agent, isText) && maybe(u.asked, isText))
-			&& new Set(l.users.map((u: any) => u.id)).size === l.users.length
-			&& l.users.every((u, n, users) => !n || (u.seq ?? 0) >= (users[n - 1].seq ?? 0))
-			&& [...l.modified, ...l.read].every(isText)
-			&& (format === 2 ? paths === undefined : (!("pathsShown" in l) || maybe(l.pathsShown, (v) => whole(v) && v <= Math.min(PATHS_SHOWN, Array.isArray(paths) ? paths.length : 0))) && maybe(paths, (v) => Array.isArray(v) && v.length <= PATHS_KEPT && v.every((p: any) => isPath(p?.path) && whole(p.n) && p.n >= 1 && whole(p.seq) && p.seq <= seq && maybe(p.out, (o) => o === true)) && new Set(v.map((p: any) => p.path)).size === v.length));
-	};
-	if (!valid(l) || (format !== FORMAT && format !== 2)) throw new HardFailure("the ledger of the record in this session is missing, damaged or from another version, so the record cannot be continued");
-	if (render(l) !== summary) throw new HardFailure("the ledger stored with the record in this session does not give that record when rendered: one of them was changed, or another version wrote them. The record cannot be continued");
-	return l;
-}
 
 function handOver(event: SessionBeforeCompactEvent): number {
 	let left = 0;
