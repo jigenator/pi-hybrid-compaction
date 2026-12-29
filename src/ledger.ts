@@ -179,7 +179,7 @@ export function anchors(text: string): string[] {
  */
 const cited = (o: any): string[] => {
 	const named: unknown[] = [...(Array.isArray(o.src) ? o.src : []), ...(o.op === "drop" && typeof o.reason === "string" ? o.reason.split(/\W+/) : [])];
-	return [...new Set(named.filter((s) => typeof s === "string").map((s) => (s as string).replace(/^[a-z]:/, "")))];
+	return [...new Set(named.flatMap((s) => typeof s === "string" ? [s.replace(/^[a-z]:/, "")] : []))];
 };
 /**
  * Is entry `s` a user message later than `old`? Those of this span are, and so is one that an earlier compaction
@@ -199,7 +199,7 @@ const cap8 = (src: string[]) => (src.length > 8 ? [src[0], ...src.slice(-7)] : s
  * source, so one that names none is read beside the last ones of this span: in replay one of four drops the user had
  * asked for named none, and its constraint stayed for good.
  */
-const readBeside = (o: any, old: Item, later: (old: Item, s: string) => boolean, ctx: ApplyContext): { named: boolean; users: string[] } => {
+const readBeside = (o: any, old: Item, later: (old: Item, s: string) => boolean, ctx: ApplyContext) => {
 	const named = cited(o).filter((s) => later(old, s));
 	return { named: named.length > 0, users: named.length ? cap8(named) : [...ctx.spanUsers].slice(-8) };
 };
@@ -569,7 +569,7 @@ export const isPath = (p: unknown): p is string => typeof p === "string" && p.le
 export function seenPaths(cwd: string, prev: Ledger["paths"], calls: Pick<Call, "args" | "out" | "note">[], seq: number, redact: (text: string) => string = (s) => s, exists = (path: string) => onDisk(cwd, path)): NonNullable<Ledger["paths"]> {
 	// Whether a word with slashes is a path or a password no rule can say from how it looks, and a list of the ways to
 	// write a password is never whole. So one with no file extension is listed only if it is there on disk.
-	const listed = (p: string) => isPath(p) && redact(p) === p && !/^\/(?:dev|bin|proc)\//.test(p) && (/[^/]\.[A-Za-z]\w{0,9}$/.test(p) || exists(p));
+	const listed = (p: unknown) => isPath(p) && redact(p) === p && !/^\/(?:dev|bin|proc)\//.test(p) && (/[^/]\.[A-Za-z]\w{0,9}$/.test(p) || exists(p));
 	const seen = new Map((prev ?? []).filter((p) => listed(p.path)).map((p) => [p.path, { ...p }]));
 	/** An argument whose own name says it is a secret is not read. */
 	const secret = (name: string) => new RegExp(SECRET_NAME, "i").test(name);
@@ -583,7 +583,7 @@ export function seenPaths(cwd: string, prev: Ledger["paths"], calls: Pick<Call, 
 		.filter(listed);
 	const add = (path: string, n: number, out: boolean) => {
 		const old = seen.get(path);
-		seen.set(path, { path, n: (old?.n ?? 0) + n, seq, ...(out && (!old || old.out) ? { out: true } : {}) });
+		seen.set(path, { path, n: (old?.n ?? 0) + n, seq, ...(out && (!old || old.out) && { out: true }) });
 	};
 	const shown = new Map<string, number>();
 	for (const c of calls) {

@@ -129,7 +129,7 @@ export function jevJudge(options: { concurrency?: number; signal?: AbortSignal; 
 					await pause(retryMs);
 				}
 			}),
-			{ concurrency: limit, ...(signal ? { signal } : {}), stopOn: () => true },
+			{ concurrency: limit, ...(signal && { signal }), stopOn: () => true },
 		);
 		// Only a failure that waiting will not clear, or a cancellation, leaves a request failed or skipped. A refusal met
 		// before the cancellation is said first: the cancellation may be only the cleanup that the refusal set off.
