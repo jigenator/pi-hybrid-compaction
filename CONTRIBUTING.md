@@ -21,10 +21,10 @@ Source: [package scripts](package.json), [typecheck inputs](tsconfig.json) and t
 | Order | Directory | Command | Prerequisites and effects | Coverage |
 | --- | --- | --- | --- | --- |
 | 1 | Root | `bun install --frozen-lockfile` | Registry or cache; installs local packages | Locked dependency graph |
-| 2 | Root | `bun run lint` | Runs local and third-party lint code, no fixes | Oxlint defaults and [configured rules](.oxlintrc.json); warnings fail too |
+| 2 | Root | `bun run lint` | Runs local and third-party lint code, no fixes | Oxlint defaults and [plugin policy](docs/conventions.md#lint-policy); warnings fail too |
 | 3 | Root | `bun run typecheck` | Global types above; `bunx` may fetch TypeScript 5.9; no emit | `src/*.ts`, `replay/*.ts` and the drill, not the unit file or live loader |
 | 4 | Root | `bun run test` | Prerequisites above; in-memory sessions, scripted providers, local subprocesses, no paid calls | Bun unit suite, then offline Pi drills only if units pass |
-| 5 | Root | `npm pack --dry-run` | npm; inspect the file list, no publish | Package manifest, license, README, changelog and `src/` **excluding tests** only |
+| 5 | Root | `npm pack --dry-run` | npm; inspect the file list, no publish | Package manifest, license, README, changelog and production `src/` only; no tests |
 
 Report **passed**, **failed**, **skipped** or **not run** for each. A skipped prerequisite, zero matches or lint-only CI is not a full pass.
 

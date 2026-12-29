@@ -60,6 +60,12 @@ Prefer the platform, then an installed library, before adding a dependency. Requ
 
 Regenerate `bun.lock` through Bun; don't edit generated resolutions by hand. Don't commit replay output, sessions or `.pi/` state. Keep caller contracts in exported TSDoc and trade-offs in the indexed decisions. Use `WARNING:` only for recurring hazards and `SAFETY:` for a specific assertion invariant. Do not introduce a formatter or lint suppressions. **Checks:** inspect the lockfile diff, run the [validation sequence](../CONTRIBUTING.md#full-validation-sequence) and review package contents.
 
+### Lint policy
+
+[Oxlint config](../.oxlintrc.json) keeps native defaults plus `oxc/no-accumulating-spread`. The 18 generic anti-slop rules and 33 of 34 landmines rules across all five categories are errors. No file overrides, per-file allowances or inline suppressions. Both spacing rules apply. Infer implementation returns; use a typed binding or `satisfies` where a contract matters. The default source limits are 500 lines, six exports and 20 source files per directory. Split by responsibility; include new production modules in the source fingerprint in [replay.ts](../replay/replay.ts).
+
+Only `landmines/package-scripts` is off. Version 0.5.0 accepts extra names but still bans direct Bun and Node entry points. The offline drills, paid replay and live loader are repository programs, not vendor CLIs. Preserve the documented commands and their separation; revisit if upstream supports this use case. Review new scripts for cost and data exposure.
+
 ## Performance and growth
 
 Keep scans bounded and concurrency explicit. `outputExcerpt` can see unbroken 200,000-character inputs; the CPU-time test budgets a second of process work, not runner wall time. `likely` limits live fact comparisons; `replay/held.ts` compares every fact with every chunk. Measure counts, peak memory, stage timings and unanswered requests on comparable synthetic workloads before adding a cache, worker or service. Paid measurements require separate approval.
