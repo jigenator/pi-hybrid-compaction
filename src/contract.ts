@@ -10,6 +10,7 @@ export interface Judge {
 	(requests: { state: Record<string, JsonValue>; questions: Record<string, string> }[], signal?: AbortSignal): Promise<(Record<string, number> | undefined)[]>;
 	readonly refusal?: HardFailure;
 }
+
 /** Reasoning model: one completion. */
 export type Reason = (system: string, prompt: string) => Promise<{ text: string; inputTokens?: number; outputTokens?: number }>;
 

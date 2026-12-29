@@ -13,6 +13,7 @@ import { extractSpan, IMAGE_CHARS, serializeSpan, type Span } from "./span.ts";
 import { chunks, likely, statements } from "./statements.ts";
 
 export const DEFAULTS: Omit<Options, "cwd"> = { budgetChars: 160_000, transcriptChars: 500_000, evidenceAt: 0.6, heldAt: 0.7, durableAt: 0.6, interimAt: 0.9, saidAt: 0.6, liftAt: 0.5, userTools: ["ask_user_question"], reportTypes: ["subagent-notify"] };
+
 /** The item text a compaction is asked for unless its span is short. */
 export const MIN_TARGET = 2_000;
 const NOTE_SHARE = 1 / 8;
@@ -58,15 +59,20 @@ Check before you reply: every add, update and close carries "src" with at least 
 export async function durableStatements(span: Span, judge: Judge, opt: Pick<Options, "durableAt" | "interimAt" | "redact">) {
 	const said = statements(span, opt.redact);
 	const parts = said.map((s) => (s.text.startsWith("|") ? [s.text] : s.text.split(/(?<=[.!?])\s+(?=[A-Z[*“"])/)));
+
 	const answers = await judge([
 		...said.map((s) => ({ state: { line: s.text }, questions: { durable: DURABLE } })),
 		...parts.flat().map((line) => ({ state: { line }, questions: { interim: INTERIM } })),
 	]);
+
 	let n = said.length;
+
 	const kept = said.flatMap((s, i) => {
 		const text = parts[i].filter(() => (answers[n++]?.interim ?? 0) < opt.interimAt).join(" ");
+
 		return (answers[i]?.durable ?? 0) >= opt.durableAt && text.length >= 40 ? [{ id: s.id, text }] : [];
 	});
+
 	return { kept, asked: answers.length, missing: answers.filter((a) => !a).length };
 }
 
@@ -75,14 +81,19 @@ const itemLine = (i: Item) => `[${i.id}] #${i.seq} ${i.kind}${i.status ? ` (${i.
 export function parseOps(text: string) {
 	const start = text.indexOf("{");
 	const end = text.lastIndexOf("}");
+
 	if (start < 0 || end <= start) throw new HardFailure("reasoning model returned no JSON", "reply");
+
 	let parsed: JsonValue;
+
 	try {
 		parsed = JSON.parse(text.slice(start, end + 1));
 	} catch {
 		throw new HardFailure("reasoning model returned invalid JSON", "reply");
 	}
+
 	if (!isObject(parsed) || !("ops" in parsed) || !Array.isArray(parsed.ops)) throw new HardFailure("reasoning model returned no ops array", "reply");
+
 	return parsed.ops;
 }
 
@@ -90,21 +101,30 @@ export async function compactSpan(input: Input, deps: { judge: Judge; reason: Re
 	const over = new AbortController();
 	const sent: Promise<unknown>[] = [];
 	let refused: HardFailure | undefined;
+
 	const judge: Judge = (requests) => {
 		if (refused) return Promise.reject(refused);
+
 		const answers = deps.judge(requests, over.signal);
+
 		sent.push(answers.catch((e) => void (e instanceof HardFailure && e.kind === "refused" && (refused ??= e))));
+
 		return answers;
 	};
+
 	const settle = async () => {
 		over.abort();
+
 		await Promise.all(sent);
 	};
+
 	Object.defineProperty(judge, "refusal", { get: () => refused ?? deps.judge.refusal });
+
 	try {
 		return await compact(input, { ...deps, judge }, options);
 	} catch (e) {
 		await settle();
+
 		throw refused ?? e;
 	} finally {
 		await settle();
@@ -116,8 +136,10 @@ async function compact(input: Input, deps: { judge: Judge; reason: Reason }, opt
 	const dim = opt.redact ?? ((text: string) => text);
 	const t0 = Date.now();
 	const ms = { extract: 0, jev: 0, reason: 0, apply: 0, verify: 0, render: 0, total: 0 };
+
 	const lap = async <T>(key: keyof typeof ms, fn: () => T | Promise<T>) => {
 		const t = Date.now();
+
 		try {
 			return await fn();
 		} finally {
@@ -127,12 +149,16 @@ async function compact(input: Input, deps: { judge: Judge; reason: Reason }, opt
 
 	const { ledger, span } = await lap("extract", () => {
 		const ledger: Ledger = input.ledger ? structuredClone(input.ledger) : input.previousSummary ? bootstrap(input.previousSummary) : emptyLedger();
+
 		ledger.seq++;
+
 		return { ledger, span: extractSpan(input.entries, opt.userTools, opt.reportTypes) };
 	});
+
 	const before = new Map(ledger.items.map((i) => [i.id, JSON.stringify(i)]));
 	const filesBefore = fileLists(opt.cwd, ledger, { modified: [], read: [] }).modified;
 	const lastReport = span.events.findLast((e) => e.t === "assistant");
+
 	const context = {
 		goal: first(dim(ledger.items.filter((i) => i.kind === "goal").map((i) => i.text).join(" ")), 1200),
 		recent_user: [...ledger.users, ...span.users].slice(-3).map((u) => excerpt(dim(u.text), 500, 200)),
@@ -143,6 +169,7 @@ async function compact(input: Input, deps: { judge: Judge; reason: Reason }, opt
 	const reportOutcome = Promise.allSettled([reported]);
 	const triage = span.calls.filter((c) => c.cls === "routine");
 	let jevMissing = 0;
+
 	await lap("jev", async () => {
 		const answers = await deps.judge(
 			triage.map((c) => ({
@@ -150,21 +177,32 @@ async function compact(input: Input, deps: { judge: Judge; reason: Reason }, opt
 				questions: { finding: "The `call.excerpt` reports a failure, a test or verification outcome, a measurement, or an unexpected finding" },
 			})),
 		);
+
 		triage.forEach((c, n) => {
 			const a = answers[n];
+
 			if (a?.finding === undefined) return void jevMissing++;
+
 			c.finding = a.finding;
+
 			if (a.finding >= opt.evidenceAt) c.cls = "evidence";
 		});
 	});
+
 	opt.signal?.throwIfAborted();
+
 	await Promise.race([reported, undefined]);
+
 	const refusal = deps.judge.refusal;
+
 	if (refusal) throw refusal;
 
 	const transcript = serializeSpan(span, opt.transcriptChars);
+
 	if (transcript.length > opt.transcriptChars) throw new HardFailure(`the span is ${transcript.length} characters after reduction, more than the reasoning model can take (${opt.transcriptChars})`);
+
 	const targetChars = Math.max(500, Math.round(Math.min(Math.max(transcript.length * 0.05, Math.min(MIN_TARGET, transcript.length / 4)), opt.budgetChars / 8) / 500) * 500);
+
 	const prompt = [
 		RULES,
 		`<ledger>\n${ledger.items.map(itemLine).join("\n") || "(empty)"}\n</ledger>`,
@@ -173,54 +211,73 @@ async function compact(input: Input, deps: { judge: Judge; reason: Reason }, opt
 		`This is compaction ${ledger.seq}. Target size: about ${targetChars} characters of item text in total across your operations, usually ${Math.round(targetChars / 400)} to ${Math.round(targetChars / 250)} items. Much less leaves out what the agent needs; much more crowds older records out.`,
 		opt.focus ? `Additional focus from the user: ${opt.focus}` : "",
 	].filter(Boolean).join("\n\n");
+
 	const reply = await lap("reason", () => deps.reason(SYSTEM, prompt));
+
 	opt.signal?.throwIfAborted();
+
 	const ops = parseOps(reply.text);
 
 	const ctx: ApplyContext = { raw: span.raw, spanUsers: new Set(span.users.map((u) => u.id)) };
 	const userText = new Map([...ledger.users, ...span.users].map((u) => [u.id, u.text]));
 	const answered = new Map(ledger.users.map((u) => [u.id, u.agent ?? ""]));
 	let lastSaid = ledger.lastSaid ?? "";
+
 	for (const e of span.events) {
 		if (e.t === "assistant") lastSaid = excerpt(dim(e.text), 0, 600);
 		else if (e.t === "user") answered.set(e.id, e.asked ?? lastSaid);
 	}
+
 	const checks = ruleOps(ledger, ops, ctx);
 	const hidden = (t: string) => dim(t) !== t;
 	const rules = checks.filter((r) => r.users.length && !hidden(r.lifts ? r.lifts.text : r.op.text));
 	const said = new Set<unknown>();
 	const lifted = new Map<unknown, Set<string>>();
 	let liftsJudged = 0;
+
 	await lap("verify", async () => {
 		const answers = await deps.judge(
 			rules.map((r) => {
 				const said = r.users.map((id) => ({ agent: answered.get(id) ?? "", user: capUser(dim(userText.get(id) ?? "")) }));
+
 				while (said.length > 1 && JSON.stringify(said).length > SAID_CHARS) said.splice(r.lifts ? 0 : 1, 1);
+
 				const questions: Record<string, string> = r.lifts ? { lifted: LIFTED } : { said: SAID };
 				let room = 3000;
 				const others = (r.others ?? []).map((t) => first(dim(t), 300)).filter((t) => (room -= t.length) >= 0);
 				const state: Record<string, JsonValue> = r.lifts ? { rule: r.lifts.text, others, said } : { rule: dim(r.op.text), said };
+
 				return { state, questions };
 			}),
 		);
+
 		rules.forEach((r, n) => {
 			const p = r.lifts ? answers[n]?.lifted : answers[n]?.said;
+
 			if (p === undefined) jevMissing++;
 			else if (r.lifts) {
 				if (p >= opt.liftAt) {
 					liftsJudged++;
+
 					lifted.set(r.op, (lifted.get(r.op) ?? new Set()).add(r.lifts.id));
 				}
 			} else if (p >= opt.saidAt) said.add(r.op);
 		});
 	});
+
 	const applied: ApplyResult = await lap("apply", () => applyOps(ledger, ops, { ...ctx, said, lifted }));
+
 	const refused = ops.length - applied.applied;
+
 	if (ops.length >= 4 && refused > ops.length / 2) throw new HardFailure(`${refused} of ${ops.length} operations failed validation (${[...new Set(applied.rejected.map((r) => r.why))].slice(0, 3).join("; ")})`, "reply");
+
 	if (!applied.touched.size && span.events.some((e) => e.t === "assistant" || (e.t === "call" && !e.call.note)))
 		throw new HardFailure(`the reasoning model's reply recorded nothing of the span (${ops.length} operations, ${refused} failed validation)`, "reply");
+
 	ledger.users.push(...span.users.map((u) => ({ ...u, seq: ledger.seq, ...(answered.get(u.id) && { agent: answered.get(u.id) }) })));
+
 	Object.assign(ledger, fileLists(opt.cwd, ledger, { modified: [...(input.files?.modified ?? []), ...span.modified], read: [...(input.files?.read ?? []), ...span.read] }));
+
 	ledger.paths = seenPaths(opt.cwd, ledger.paths, span.calls, ledger.seq, dim);
 	ledger.pathsShown = 0;
 	ledger.lastSaid = lastSaid;
@@ -232,18 +289,29 @@ async function compact(input: Input, deps: { judge: Judge; reason: Reason }, opt
 	let durable: { id: string; text: string }[] = [];
 	let durableAsked = 0;
 	let retired: string[] = [];
+
 	await lap("verify", async () => {
 		const [outcome] = await reportOutcome;
+
 		if (outcome.status === "rejected") throw outcome.reason;
+
 		const judged = outcome.value;
+
 		({ kept: durable, asked: durableAsked } = judged);
+
 		const noteRoom = Math.min(opt.budgetChars * NOTE_SHARE, durable.reduce((n, s) => n + s.text.length + NOTE_OVERHEAD, durable.length ? NOTES_HEADING : 0));
+
 		retired = fitBudget(ledger, opt.budgetChars - noteRoom, pathRoom(ledger, opt.budgetChars));
+
 		const parts = chunks(ledger.items.map((i) => i.text).join("\n"));
 		const asks = durable.flatMap((s, n) => likely(s.text, parts, 8).map((part) => ({ n, fact: s.text, part })));
+
 		heldAsked = asks.length;
+
 		const answers = await deps.judge(asks.map((a) => ({ state: { fact: a.fact, record: parts[a.part] }, questions: { held: HELD } })));
+
 		jevMissing += judged.missing + answers.filter((a) => a?.held === undefined).length;
+
 		const best = new Map(durable.map((s, n) => [s, Math.max(0, ...asks.flatMap((a, k) => (a.n === n ? [answers[k]?.held ?? 0] : [])))]));
 		const unheld = durable.filter((s) => best.get(s)! < opt.heldAt);
 		const spare: Item[] = [];
@@ -252,46 +320,70 @@ async function compact(input: Input, deps: { judge: Judge; reason: Reason }, opt
 		const fits = new Set(byNeed.filter((s) => s.text.length + NOTE_OVERHEAD <= room && (room -= s.text.length + NOTE_OVERHEAD) >= 0));
 		let sure = opt.budgetChars * NOTE_SHARE * 0.75 - NOTES_HEADING;
 		const extra = new Set([...fits].filter((s) => (sure -= s.text.length + NOTE_OVERHEAD) < 0));
+
 		for (const s of unheld) {
 			if (!fits.has(s)) {
 				notesCut++;
+
 				continue;
 			}
+
 			const item: Item = { id: `a${ledger.nextId++}`, kind: "note", text: s.text, src: [s.id], seq: ledger.seq };
+
 			ledger.items.push(item);
+
 			applied.touched.add(item.id);
+
 			repaired++;
+
 			if (best.get(s)! >= LIKELY_HELD) spare.push(item);
 			else if (extra.has(s)) spare.unshift(item);
 		}
+
 		while (spare.length && render(ledger).length >= replaced) {
 			ledger.items.splice(ledger.items.indexOf(spare.pop()!), 1);
+
 			repaired--;
+
 			notesCut++;
 		}
+
 		const size = render(ledger).length;
+
 		showPaths(ledger, Math.min(opt.budgetChars, replaced - 1) - size);
 	});
+
 	opt.signal?.throwIfAborted();
 
 	const summary = await lap("render", () => {
 		const summary = render(ledger);
 		const live = new Map(ledger.items.map((i) => [i.id, i]));
+
 		for (const [id, json] of before) {
 			const item = live.get(id);
+
 			if (!item && !applied.removed.has(id) && !retired.includes(id)) throw new HardFailure(`item ${id} left the record without an operation`);
+
 			if (item && !applied.touched.has(id) && JSON.stringify(item) !== json) throw new HardFailure(`item ${id} changed without an operation`);
 		}
+
 		for (const u of span.users) if (!summary.includes(`[u:${u.id}] ${capUser(u.text)}`)) throw new HardFailure(`user message ${u.id} missing from the record`);
+
 		if (new Set(ledger.items.map((i) => i.id)).size !== ledger.items.length) throw new HardFailure("duplicate item id");
+
 		for (const p of filesBefore) if (!ledger.modified.includes(p)) throw new HardFailure(`changed file ${p} dropped from the record`);
+
 		if (summary.length >= replaced) throw new HardFailure(`there is too little to compact: the record (${summary.length} characters) would be no smaller than what it replaces (${replaced})`, "gain");
+
 		return summary;
 	});
 
 	ms.total = Date.now() - t0;
+
 	const calls = { inline: 0, evidence: 0, routine: 0 };
+
 	for (const c of span.calls) calls[c.cls]++;
+
 	return {
 		ledger,
 		summary,

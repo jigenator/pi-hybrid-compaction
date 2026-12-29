@@ -12,6 +12,7 @@ import type { Call, Span } from "./span.ts";
  * of the identifiers a record lacked were paths the agent used in shell commands. 400 held 0 to 2 points more than 200.
  */
 export const PATHS_SHOWN = 200;
+
 /** How many are kept to choose from: one the record names elsewhere is not listed, until the item that names it leaves. */
 export const PATHS_KEPT = 1000;
 
@@ -33,21 +34,30 @@ export function seenPaths(cwd: string, prev: Ledger["paths"], calls: Pick<Call, 
 	const seen = new Map((prev ?? []).filter((p) => listed(p.path)).map((p) => [p.path, { ...p }]));
 	const secret = (name: string) => new RegExp(SECRET_NAME, "i").test(name);
 	const strings = (v: JsonValue): string[] => (isText(v) ? [v] : isObject(v) && !secret(String(("name" in v ? v.name : null) ?? ("key" in v ? v.key : null) ?? "")) ? Object.entries(v).flatMap(([k, x]) => (secret(k) ? [] : strings(x))) : []);
+
 	const pathsIn = (text: string) => anchors(redact(text).replace(/["']?\[[^\]\n]{1,30} removed\]\S*/g, "x").replace(/https?:\/\/\S+/gi, " ").replace(/[\w.@+\-/~]{201,}/g, " ").replace(/\\(?=["'])/g, "").replace(NAMED_SECRET, " "))
 		.map((p) => (p.startsWith(`${cwd}/`) ? p.slice(cwd.length + 1) : p))
 		.filter(listed);
+
 	const add = (path: string, n: number, out: boolean) => {
 		const old = seen.get(path);
+
 		seen.set(path, { path, n: (old?.n ?? 0) + n, seq, ...(out && (!old || old.out) && { out: true }) });
 	};
+
 	const shown = new Map<string, number>();
+
 	for (const c of calls) {
 		for (const p of new Set(strings(c.args).flatMap(pathsIn))) add(p, 2, false);
+
 		if (!c.note) for (const p of new Set(pathsIn(c.out))) shown.set(p, (shown.get(p) ?? 0) + 1);
 	}
+
 	for (const [p, n] of shown) if (n >= 2) add(p, 1, true);
+
 	const rank = (p: { n: number; seq: number; out?: true }) => p.seq + Math.log2(1 + p.n / 2) - (p.out ? 2 : 0);
 	let outs = 0;
+
 	return [...seen.values()].sort((a, b) => rank(b) - rank(a)).filter((p) => !p.out || outs++ < PATHS_KEPT / 4).slice(0, PATHS_KEPT);
 }
 
@@ -59,9 +69,12 @@ export function fileLists(cwd: string, prev: { modified: string[]; read: string[
 	const norm = (p: string) => {
 		const abs = isAbsolute(p) ? resolve(p) : resolve(cwd, p);
 		const rel = relative(cwd, abs);
+
 		return rel && !rel.startsWith("..") ? rel : abs;
 	};
+
 	const modified = [...new Set([...span.modified.toReversed(), ...prev.modified].map(norm))];
 	const read = [...new Set([...span.read.toReversed(), ...prev.read].map(norm))].filter((p) => !modified.includes(p));
+
 	return { modified, read };
 }

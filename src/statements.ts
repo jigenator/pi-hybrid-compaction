@@ -9,21 +9,28 @@ import type { Span } from "./span.ts";
 export function statements(span: Span, redact: (text: string) => string = (s) => s) {
 	const seen = new Set<string>();
 	const out: { id: string; text: string }[] = [];
+
 	for (const e of span.events) {
 		if (e.t !== "assistant") continue;
+
 		const units: string[] = [];
 		let fenced = false;
 		let table = false;
+
 		for (const raw of redact(e.text).split(/\r?\n|[\r\v\f\u0085\u2028\u2029]/)) {
 			const line = raw.trim();
+
 			if (line.startsWith("```")) fenced = !fenced;
 			else if (fenced) continue;
 			else if (line.startsWith("|") && table) units[units.length - 1] += `\n${line}`;
 			else units.push(line.replace(/^([-*]|\d+\.)\s+/, ""));
+
 			table = !fenced && line.startsWith("|");
 		}
+
 		for (const u of units) if (u.length >= 40 && !u.startsWith("```") && !seen.has(u) && seen.add(u)) out.push({ id: e.id, text: u.length > 800 ? `${first(u, 800)} […]` : u });
 	}
+
 	return out;
 }
 
@@ -34,13 +41,17 @@ export function statements(span: Span, redact: (text: string) => string = (s) =>
 export function chunks(text: string, size = 2_500) {
 	const out: string[] = [];
 	let cur = "";
+
 	for (const line of text.split("\n")) {
 		if (cur.length + line.length > size && cur) {
 			out.push(cur);
+
 			cur = "";
 		}
+
 		cur += `${line}\n`;
 	}
+
 	return cur.trim() ? [...out, cur] : out;
 }
 
@@ -50,9 +61,11 @@ export function chunks(text: string, size = 2_500) {
  */
 export function likely(fact: string, parts: string[], k = 5) {
 	const words = [...new Set(fact.toLowerCase().match(/[\p{L}\p{N}]{4,}/gu) ?? [])];
+
 	return parts
 		.flatMap((p, i) => {
 			const n = words.filter((w) => p.toLowerCase().includes(w)).length;
+
 			return n > 0 ? [{ i, n }] : [];
 		})
 		.sort((a, b) => b.n - a.n)
