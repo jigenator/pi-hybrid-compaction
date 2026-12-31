@@ -18,6 +18,8 @@ Prefer plain text with explicit actions, not color, icons or animation alone. Ke
 | --- | --- |
 | Off or no previous report | No unsolicited off notice. The command explains setup or shows current state without inventing a result. |
 | Enabled or blocked at startup | Name the destinations when active. Explain missing model, unusable auth or why the extension stands down. |
+| Automatic retrieval | Disclose the partial view and earlier excerpts. Warn on scan failure and leave the full saved summary in the request. |
+| Experimental list formatting | Disclose each enabled list setting on startup and status. Keep reporting the full saved record size, not estimated provider savings. |
 | In progress or user cancelled | Let Pi own progress and cancellation. Don't announce a result from a pending attempt. |
 | Recorded | After `session_compact`, show elapsed time, model, changes and size. Warn if another extension supplied the saved summary. |
 | Degraded | Name missed checks, skipped scanning or budget pressure. A transient outage is not a permanent refusal. |

@@ -1,6 +1,6 @@
 import { type Item, type Kind, KINDS } from "./items.ts";
 import { type Ledger, userLine } from "./ledger.ts";
-import { PATHS_SHOWN } from "./paths.ts";
+import { isPath, PATHS_SHOWN } from "./paths.ts";
 
 const HEADING: Record<Kind, string> = {
 	goal: "Goal",
@@ -18,7 +18,7 @@ const HEADING: Record<Kind, string> = {
 const MODIFIED_SHOWN = 250;
 const READ_SHOWN = 150;
 
-const itemLine = (i: Item) => `[${i.id}] #${i.seq} ${i.status ? `${i.status} · ` : ""}${i.text}${i.src.length ? ` (${i.src.join(", ")})` : ""}`;
+const itemLine = (i: Item, separator: string) => `[${i.id}] #${i.seq} ${i.status ? `${i.status} · ` : ""}${i.text}${i.src.length ? ` (${i.src.join(separator)})` : ""}`;
 
 /**
  * A file name is the agent's to choose and Pi lists names it never opened, so one is shown as written only when it
@@ -72,8 +72,67 @@ export function showPaths(ledger: Ledger, room: number) {
 	}
 }
 
+function groupPaths(lines: string[], nested = false): string[] {
+	const out: string[] = [];
+
+	for (let i = 0; i < lines.length;) {
+		const line = lines[i];
+		const prefix = line.slice(0, line.indexOf("/", 1) + 1);
+		let end = i + 1;
+
+		if (prefix && isPath(line) && !line.endsWith("/")) {
+			while (end < lines.length && lines[end].startsWith(prefix) && isPath(lines[end]) && !lines[end].endsWith("/")) end++;
+		}
+
+		if (end === i + 1) out.push(line);
+		else {
+			const parts = groupPaths(lines.slice(i, end).map((s) => s.slice(prefix.length)), true);
+
+			out.push((nested ? "" : ">") + prefix + (parts.length === 1 ? parts[0] : `{${parts.join(",")}}`));
+		}
+
+		i = end;
+	}
+
+	return out;
+}
+
+/** Request only, after readLedger verifies summary. Never interpret user or item text as file lists. */
+export function requestSummary(ledger: Ledger, summary: string, options: { groupFileLists?: boolean; compactCitations?: boolean }, view?: {
+	items: Item[];
+	limits: string;
+	supplement: string;
+	sort: boolean;
+}) {
+	if (view) {
+		const intro = "\n\nPartial record. Some older items and source citations are omitted. Missing evidence does not imply permission.";
+		const partial = { ...ledger, items: view.items };
+		const text = formatRecord(partial, options.compactCitations ? "," : ", ", { full: ledger, original: render({ ...ledger, pathsShown: 0 }), intro: intro + view.limits, sort: view.sort });
+
+		return text + view.supplement;
+	}
+
+	const body = { ...ledger, modified: [], read: [], pathsShown: 0 };
+	const prose = render(body);
+	let files = summary.slice(prose.length);
+
+	if (options.groupFileLists) {
+		const grouped = "\n\nIn file lists only, > marks grouped paths: >src/{lib/{a,b},c} means src/lib/a, src/lib/b and src/c." + groupPaths(files.split("\n")).join("\n");
+
+		if (grouped.length < files.length) files = grouped;
+	}
+
+	const compact = options.compactCitations && ledger.items.every((i) => i.src.every((s) => /^[0-9a-f]{8}$/.test(s)));
+
+	return (compact ? formatRecord(body, ",") : prose) + files;
+}
+
 /** Step 8. The format is fixed here so it cannot drift between compactions. */
 export function render(ledger: Ledger) {
+	return formatRecord(ledger, ", ");
+}
+
+function formatRecord(ledger: Ledger, separator: string, view?: { full: Ledger; original: string; intro: string; sort: boolean }) {
 	const [first, ...later] = ledger.users.map(userLine);
 
 	const out: string[] = [
@@ -88,33 +147,55 @@ export function render(ledger: Ledger) {
 		...later,
 	];
 
+	if (view) out.push(view.intro);
+
 	for (const kind of KINDS) {
 		const items = ledger.items.filter((i) => i.kind === kind);
 
 		if (!items.length) continue;
 
-		out.push("", `## ${HEADING[kind]}`, ...items.map(itemLine));
+		out.push("", `## ${HEADING[kind]}`, ...items.map((i) => itemLine(i, separator)));
 	}
 
 	if (ledger.retired) out.push("", `(${ledger.retired} older items were retired from this record; they remain in the session history.)`);
+
+	const start = out.length;
+	const list = (paths: string[]) => (view?.sort ? paths.toSorted() : paths).join("\n");
 
 	const files = (tag: string, all: string[], shown: number) => {
 		if (!all.length) return;
 
 		const more = all.length > shown ? `\n(${all.length - shown} earlier files not listed)` : "";
 
-		out.push("", `<${tag}>\n${all.slice(0, shown).map(pathLine).join("\n")}${more}\n</${tag}>`);
+		out.push("", `<${tag}>\n${list(all.slice(0, shown).map(pathLine))}${more}\n</${tag}>`);
 	};
 
 	files("modified-files", ledger.modified, MODIFIED_SHOWN);
 
 	files("read-files", ledger.read, READ_SHOWN);
 
-	if (ledger.paths && ledger.pathsShown) {
-		const text = out.join("\n");
+	if (ledger.paths && (ledger.pathsShown || view)) {
+		const text = view?.original ?? out.join("\n");
+		const paths = unnamed(ledger.paths, text).slice(0, ledger.pathsShown ?? 0);
 
-		return `${text}${PATHS_OPEN}\n${unnamed(ledger.paths, text).slice(0, ledger.pathsShown).join("\n")}${PATHS_CLOSE}`;
+		if (view) {
+			const named = new Set(view.full.items.flatMap((i) => i.text.match(/[\w.@+\-/~]+/g) ?? []));
+			const missing = unnamed(ledger.paths, out.join("\n"));
+
+			for (const path of missing) if (named.has(path) && !paths.includes(path)) paths.push(path);
+		}
+
+		const heading = view ? "\n\n<other-paths>\n(named in commands, output or earlier reports; not proof of use)" : PATHS_OPEN;
+
+		if (paths.length || !view) out.push(`${heading.slice(1)}\n${list(paths)}${PATHS_CLOSE}`);
 	}
 
-	return out.join("\n");
+	if (!view || start === out.length) return out.join("\n");
+
+	const suffix = "\n" + out.slice(start).join("\n");
+	const grouped = groupPaths(suffix.split("\n")).join("\n");
+	const order = view.sort ? "\n\nFile lists are sorted, not chronological." : "";
+	const hint = "\n\nIn file lists only, > marks grouped paths: >src/{lib/{a,b},c} means src/lib/a, src/lib/b and src/c.";
+
+	return out.slice(0, start).join("\n") + order + (grouped.length + hint.length < suffix.length ? hint + grouped : suffix);
 }

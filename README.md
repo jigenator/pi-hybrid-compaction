@@ -34,6 +34,9 @@ It does nothing until then. If other packages also handle compaction, keep this 
 | `enabled` | `false` | Turns it on |
 | `model` | the session's model | `"provider/id"` of the model that writes the record |
 | `reasoning` | `"medium"` | Its reasoning level |
+| `automaticRetrieval` | `false` | Experimental: send a task-specific view of the record, including earlier evidence. |
+| `groupFileLists` | `false` | Experimental: group adjacent file names by directory in model requests. |
+| `compactCitations` | `false` | Experimental: omit spaces between source IDs in model requests. |
 
 ## Use
 
@@ -46,6 +49,23 @@ If a compaction fails, it says why and changes nothing. It never quietly falls b
 compaction pauses until you act, with one new try every 30 minutes. In print and JSON mode Pi compacts as usual.
 
 **To stop using it:** run `/hybrid-compaction native` in each session it has compacted, then set `enabled` to `false` or remove the package.
+
+### Experimental automatic retrieval
+
+Set `hybridCompaction.automaticRetrieval` to `true` and run `/reload`. On a supported interactive request, the session model gets all saved user quotes, current work, goals, constraints, open items, next steps, decisions, rejected approaches, failed or unverified evidence and any item with recognized testing limits. Older items are selected locally from the latest request, not by another model call. File lists are grouped by directory and some source citations are hidden. Asking for source IDs shows the citations of selected items.
+
+**Disclosure:** The session model can also receive earlier assistant reports, tool excerpts and retired outcomes from the active branch that were not in the saved summary. Reports and tool text are scanned locally before excerpting. Redaction can miss secrets. Old reports may be stale and do not establish permission. Selection can miss a fact even when the full record has it; ask about the specific task or turn the setting off and reload to restore full context. The size report still measures the full saved record. If scanning fails or Pi records a context edit after the cut, the request uses the full record without retrieval. Short confirmations such as “continue” also use the full record. Changing the question can change the beginning of the request and reduce prompt-cache reuse. The first request after a cut may be slower while gitleaks runs.
+
+This does not change Pi's recent-message setting. The separate `compaction.keepRecentTokens: 7000` experiment keeps less verbatim history than Pi's default 20000 and can lose details. That setting also affects native compaction; do not change it solely to enable retrieval.
+
+### Experimental list formatting
+
+For list formatting **without** selective retrieval, leave `automaticRetrieval` off, enable either or both settings inside `hybridCompaction` and reload. On supported interactive requests:
+
+- `groupFileLists` shows `>src/{a.ts,b.ts}` instead of separate lines for `src/a.ts` and `src/b.ts` when grouping makes the lists shorter. Groups can nest. The model can still misread a path.
+- `compactCitations` shows `(abcd1234,ef567890)` instead of `(abcd1234, ef567890)`. Every source ID stays visible in full. Nonstandard source lists are left alone.
+
+All prose, including evidence and user messages, stays intact. This runs locally without another model call. The saved record, compactor, kept messages and native handover are unchanged. The size report still measures the saved record. Disable both settings and reload to send the original lists.
 
 ## What is sent where
 
@@ -127,6 +147,7 @@ set this in `~/.pi/agent/settings.json`, once for each model you use:
 ## Limits
 
 - Developed on Pi 1.12.0 and Linux.
+- Project rules can outlast newer work but still age out. A conflicting number can leave both the evidence and the agent’s report in the record; check the source before relying on either.
 - A very short compaction can be declined as "too little to compact" when the record is nearly full.
 - Hybrid compaction stands aside for models whose bridge only passes on the start of a record, such as Antigravity's.
 - A password that looks like a file name can end up in the record's list of paths.

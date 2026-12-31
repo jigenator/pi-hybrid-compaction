@@ -32,7 +32,7 @@ const file = args[0];
 
 if (!file) throw new Error("usage: bun replay/replay.ts <session.jsonl> [--models a/b,c/d] [--limit n] [--reasoning low]");
 
-const code = createHash("sha256").update(["anchors.ts", "budget.ts", "contract.ts", "excerpt.ts", "extension.ts", "gitleaks.ts", "guards.ts", "items.ts", "judge.ts", "ledger.ts", "operations.ts", "paths.ts", "pipeline.ts", "questions.ts", "record.ts", "redaction.ts", "render.ts", "span.ts", "statements.ts"].map((f) => readFileSync(join("src", f), "utf8")).join("\0")).digest("hex").slice(0, 12);
+const code = createHash("sha256").update(["anchors.ts", "budget.ts", "contract.ts", "excerpt.ts", "extension.ts", "gitleaks.ts", "guards.ts", "items.ts", "judge.ts", "ledger.ts", "operations.ts", "paths.ts", "pipeline.ts", "questions.ts", "record.ts", "redaction.ts", "render.ts", "retrieval/history.ts", "retrieval/reports.ts", "retrieval/select.ts", "retrieval/view.ts", "span.ts", "statements.ts"].map((f) => readFileSync(join("src", f), "utf8")).join("\0")).digest("hex").slice(0, 12);
 const { points, cwd, branchLength } = loadPoints(file);
 
 console.log(`${basename(file)}: ${branchLength} entries on the active branch, ${points.length} compaction points, cwd ${cwd}, code ${code}`);

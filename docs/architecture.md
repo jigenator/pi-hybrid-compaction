@@ -35,7 +35,8 @@ flowchart TD
 | Module/path | Purpose | Entry point | Dependencies |
 | --- | --- | --- | --- |
 | [extension.ts](../src/extension.ts) | Pi hook, settings, disclosure, deadlines and reporting | Default export calls `install` | Pi, pi-typesafe, scanner, judge, pipeline, record and redaction |
-| [record.ts](../src/record.ts), [render.ts](../src/render.ts) | Persisted format and exact-text check | `readLedger`, `render`, `pathRoom`, `showPaths` | Item, ledger and path rules |
+| [retrieval](../src/retrieval/) | Optional request projection: history.ts checks the branch and scans excerpts; reports.ts quotes them; select.ts ranks items; view.ts composes the request | `history`, `retrieve` | Pi projection, scanner, span, ledger, record, renderer and selection rules |
+| [record.ts](../src/record.ts), [render.ts](../src/render.ts) | Persisted format and exact-text check | `readLedger`, `render`, `requestSummary`, `pathRoom`, `showPaths` | Item, ledger and path rules |
 | [redaction.ts](../src/redaction.ts), [guards.ts](../src/guards.ts) | Jev text and request scrubbing; primitive checks at input boundaries | `scrubKeys`, `scrubbed`, `isText` | Judge contract, SDK JSON types |
 | [pipeline.ts](../src/pipeline.ts), [contract.ts](../src/contract.ts) | One attempt, final checks and injected interfaces | `compactSpan(input, deps, options)`; contract owns `HardFailure` | Span, ledger, operations, fitting, injected `Judge` and `Reason` |
 | [span.ts](../src/span.ts), [excerpt.ts](../src/excerpt.ts) | Projection, attribution, transcript and evidence selection | `extractSpan`, `serializeSpan`, `outputExcerpt` | Guards and JSON types |

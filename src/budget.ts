@@ -10,6 +10,7 @@ const SLOW_BY = 6;
 const USER_SHARE = 0.25;
 
 const OLD_SHARE = 1 / 8;
+const STANDING = /^(?:(?:standing|live|new)(?: [\w-]+)? (?:rule|policy)\b|always |never )/i;
 
 /**
  * Step 7. Make the record fit a size by removing the oldest material first. Nothing recorded by the current
@@ -21,6 +22,7 @@ const OLD_SHARE = 1 / 8;
  *    State items, decisions and rejected approaches are in the same queue but count as `SLOW_BY` compactions newer.
  *    So do the goals, constraints and open items taken over from a summary Pi wrote, which nothing else protects; a
  *    converted goal waits until the record holds a goal that cites a user message.
+ *    Sourced decisions labelled as standing rules leave last, up to an eighth of the budget in rule text.
  *
  * The newest items of step 2 stay, up to `OLD_SHARE` of the size, whatever else is in the record. When what cannot
  * leave fills the size by itself, removing all of them would still leave the record over it, and holding nothing of
@@ -47,11 +49,22 @@ export function fitBudget(ledger: Ledger, budgetChars: number, reserve = 0) {
 	const age = (i: Item) => i.seq + (SLOW.has(i.kind) || !RETIRABLE.has(i.kind) ? SLOW_BY : 0);
 	const rank = (i: Item) => (RETIRABLE.has(i.kind) ? RETIRE_ORDER.indexOf(i.kind) : RETIRE_ORDER.length);
 	const order = ledger.items.filter((i) => i.seq < ledger.seq && leaves(i)).sort((a, b) => age(a) - age(b) || rank(a) - rank(b));
+	const last = new Set<Item>();
+	let room = budgetChars * OLD_SHARE;
+
+	for (const i of order.toReversed()) {
+		if (i.kind !== "decision" || i.legacy || !i.src.length || !STANDING.test(i.text) || i.text.length > room) continue;
+
+		room -= i.text.length;
+
+		last.add(i);
+	}
+
 	const retired: string[] = [];
 	const without = render({ ...ledger, retired: ledger.retired + order.length, items: ledger.items.filter((i) => !order.includes(i)) }).length;
 	const limit = Math.max(budgetChars - reserve, without + budgetChars * OLD_SHARE);
 
-	for (const i of order) {
+	for (const i of order.sort((a, b) => Number(last.has(a)) - Number(last.has(b)))) {
 		if (render(ledger).length <= limit) break;
 
 		ledger.items.splice(ledger.items.indexOf(i), 1);

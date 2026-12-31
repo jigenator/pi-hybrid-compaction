@@ -14,22 +14,26 @@ import { seenPaths } from "../src/paths.ts";
 import { FORMAT, readLedger } from "../src/record.ts";
 import { scrub, scrubbed, scrubKeys } from "../src/redaction.ts";
 import { HEADER, render } from "../src/render.ts";
+import { history } from "../src/retrieval/history.ts";
 
 const cwd = process.cwd();
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const text = (s: string) => [{ type: "text" as const, text: s }];
 const SECRET = "sk-live-0123456789abcdefghijklmnop";
 
+const plan = (n: number) => `I will run the suite for step ${n} and read what fails.`;
+const report = (n: number) => `Step ${n} failed with a 40${n} because the check in src/step${n}.ts compared the wrong field. I changed it to compare session.token and the suite now passes with 4${n} tests.`;
+
 function work(sm: SessionManager, n: number, ask: string, lines = 60) {
 	const t = Date.now();
 
 	sm.appendMessage({ role: "user", content: text(ask), timestamp: t });
 
-	sm.appendMessage(fauxAssistantMessage([{ type: "text", text: `I will run the suite for step ${n} and read what fails.` }, fauxToolCall("bash", { command: `bun test step${n}` }, { id: `tc${n}` })], { stopReason: "toolUse" }));
+	sm.appendMessage(fauxAssistantMessage([{ type: "text", text: plan(n) }, fauxToolCall("bash", { command: `bun test step${n}` }, { id: `tc${n}` })], { stopReason: "toolUse" }));
 
 	sm.appendMessage({ role: "toolResult", toolCallId: `tc${n}`, toolName: "bash", content: text(`FAIL src/step${n}.test.ts\nAPI_KEY=${SECRET}\n${`expected 200 received 40${n}\n`.repeat(lines)}`), isError: false, timestamp: t });
 
-	sm.appendMessage(fauxAssistantMessage(`Step ${n} failed with a 40${n} because the check in src/step${n}.ts compared the wrong field. I changed it to compare session.token and the suite now passes with 4${n} tests.`));
+	sm.appendMessage(fauxAssistantMessage(report(n)));
 }
 
 function tail(sm: SessionManager, n: number, short = false) {
@@ -46,7 +50,7 @@ const reply = (context: any) => {
 	return fauxAssistantMessage(JSON.stringify({ ops: [goal, { op: "add", kind: "done", text: "The check now compares session.token; the suite passes.", src: [ids("a").at(-1)] }] }));
 };
 
-async function make(o: { settings?: { hybridCompaction?: { enabled: boolean | string; model?: string; reasoning?: string }; compaction?: { enabled: boolean; keepRecentTokens: number; reserveTokens: number }; retry?: { enabled: boolean; maxRetries: number; baseDelayMs: number } }; ui?: boolean; client?: any; gitleaks?: string; deadlineMs?: number; waitMs?: number; stoppedRetryMs?: number; provider?: string; seed?: (sm: SessionManager) => void; first?: ExtensionFactory[]; also?: ExtensionFactory[] } = {}) {
+async function make(o: { settings?: { hybridCompaction?: { enabled: boolean | string; groupFileLists?: boolean; compactCitations?: boolean; automaticRetrieval?: boolean; model?: string; reasoning?: string }; compaction?: { enabled: boolean; keepRecentTokens: number; reserveTokens: number }; retry?: { enabled: boolean; maxRetries: number; baseDelayMs: number } }; ui?: boolean; client?: any; gitleaks?: string; deadlineMs?: number; waitMs?: number; stoppedRetryMs?: number; provider?: string; seed?: (sm: SessionManager) => void; first?: ExtensionFactory[]; also?: ExtensionFactory[] } = {}) {
 	const agentDir = mkdtempSync(join(tmpdir(), "hc-drill-"));
 	const faux = fauxProvider({ ...(o.provider && { provider: o.provider }), models: [{ id: "faux", reasoning: true, contextWindow: 200_000, maxTokens: 8_000 }, { id: "small", contextWindow: 20_000, maxTokens: 8_000 }, { id: "plain", reasoning: false, contextWindow: 400_000, maxTokens: 8_000 }] });
 	const shown: [string, string][] = [];
@@ -96,6 +100,252 @@ async function make(o: { settings?: { hybridCompaction?: { enabled: boolean | st
 const bad = fauxAssistantMessage("I could not produce the operations.");
 
 const drills = {
+	"automatic retrieval keeps scope and switches evidence without changing the record": async () => {
+		const ledger = emptyLedger();
+
+		ledger.seq = 2;
+		ledger.nextId = 6;
+
+		ledger.users.push({ id: "u1", text: "Never deploy." });
+
+		ledger.items.push(
+			{ id: "d1", kind: "decision", text: "Standing rule: review before merging.", seq: 1, src: ["aaaabbbb"] },
+			{ id: "x2", kind: "done", text: "#4312 verified rollback controls.", seq: 1, src: ["aaaacccc"] },
+			{ id: "x3", kind: "done", text: "#5432 completed backup checks.", seq: 1, src: ["aaaaeeee"] },
+			{ id: "v4", kind: "evidence", text: "Current lint passed.", seq: 2, src: ["aaaaffff"], status: "passed" },
+			{ id: "s5", kind: "state", text: "Obsolete scratch directory. ".repeat(50), seq: 1, src: ["aaaadddd"] },
+		);
+
+		const full = render(ledger);
+
+		const seed = (sm: SessionManager) => {
+			work(sm, 1, "Do the checks.");
+
+			sm.appendMessage(fauxAssistantMessage("External failover remains untested for #4312."));
+
+			const kept = sm.appendMessage({ role: "user", content: text("Retained message."), timestamp: Date.now() });
+
+			sm.appendCompaction(full, kept, 1000, { ledger, format: FORMAT, hybrid: {} }, true);
+		};
+
+		const d = await make({ settings: { hybridCompaction: { enabled: true, automaticRetrieval: true } }, seed });
+
+		try {
+			const sent: string[] = [];
+
+			d.faux.setResponses([1, 2].map(() => (context) => (sent.push(JSON.stringify(context)), fauxAssistantMessage("Ready."))));
+
+			await d.session.prompt("What remains untested for #4312? What was expected and received?");
+
+			await d.session.prompt("What did #5432 cover?");
+
+			assert.match(sent[0], /External failover remains untested/);
+
+			assert.match(sent[0], /expected 200 received 401/);
+
+			assert.match(sent[0], /verified rollback controls/);
+
+			assert.doesNotMatch(sent[0], /completed backup checks/);
+
+			assert.match(sent[1], /completed backup checks/);
+
+			assert.doesNotMatch(sent[1], /verified rollback controls|External failover/);
+
+			for (const request of sent) {
+				assert.match(request, /Standing rule: review before merging/);
+
+				assert.match(request, /Never deploy/);
+
+				assert.match(request, /Current lint passed/);
+
+				assert.match(request, /Retained message/);
+
+				assert.doesNotMatch(request, /Obsolete scratch|sk-live-/);
+			}
+
+			assert.equal(d.compactions()[0].summary, full);
+
+			assert.equal(d.jev.length, 0);
+		} finally {
+			d.done();
+		}
+	},
+
+	"retrieval warns once for a missing scanner and never substitutes a damaged ledger": async () => {
+		const ledger = emptyLedger();
+		const full = render(ledger);
+
+		for (const damaged of [false, true]) {
+			const seed = (sm: SessionManager) => {
+				const kept = sm.appendMessage({ role: "user", content: text("Retain this."), timestamp: Date.now() });
+
+				sm.appendCompaction(full, kept, 1000, { ledger: damaged ? null : ledger, format: FORMAT, hybrid: {} }, true);
+			};
+
+			const d = await make({ settings: { hybridCompaction: { enabled: true, automaticRetrieval: true } }, seed, gitleaks: "/nowhere/gitleaks" });
+
+			try {
+				const sent: string[] = [];
+
+				d.faux.setResponses([1, 2].map(() => (context) => (sent.push(JSON.stringify(context)), fauxAssistantMessage("Ready."))));
+
+				await d.session.prompt("What is still untested?");
+
+				await d.session.prompt("What happened in the latest review?");
+
+				assert.equal(sent.length, 2);
+
+				for (const request of sent) assert.ok(request.includes(JSON.stringify(full).slice(1, -1)));
+
+				assert.equal(d.shown.filter(([, msg]) => msg.includes("Leaving the full saved record unchanged")).length, damaged ? 2 : 1);
+
+				assert.equal(d.compactions().length, 1);
+			} finally {
+				d.done();
+			}
+		}
+	},
+
+	"retrieval isolates edited reports, sibling cuts and native history": async () => {
+		const sm = SessionManager.inMemory(cwd);
+		const ledger = emptyLedger();
+
+		ledger.seq = 1;
+		ledger.nextId = 2;
+
+		const base = sm.appendMessage(fauxAssistantMessage("Legacy feature remains untested on all platforms."));
+
+		ledger.items.push({ id: "x1", kind: "done", text: "Previous terminal switch failed. password=secret4567", src: [base], seq: 1 });
+
+
+		const first = sm.appendCompaction(render(ledger), base, 1000, { ledger, format: FORMAT, hybrid: {} }, true);
+		const current = { ...ledger, seq: 2, items: [] };
+		const read = history();
+
+		const cut = async () => {
+			const kept = sm.appendMessage({ role: "user", content: text("Next"), timestamp: Date.now() });
+
+			sm.appendCompaction(render(current), kept, 1000, { ledger: current, format: FORMAT, hybrid: {} }, true);
+
+			const entry = sm.getLeafEntry();
+
+			assert.ok(entry?.type === "compaction");
+
+			return read(sm.getBranch(), entry, current);
+		};
+
+		const id = sm.appendMessage(fauxAssistantMessage("Original report: backend feature remains untested."));
+
+		sm.appendContextEdit(id, { content: "Edited report: backend feature remains untested." });
+
+		const a = await cut();
+
+		assert.deepEqual(a?.reports.map((r) => r.id), [base, id]);
+
+		assert.match(a!.reports[1].text, /^Edited report/);
+
+		assert.equal(a?.archive[0].id, "x1");
+
+		assert.doesNotMatch(a!.archive[0].text, /secret4567/);
+
+		sm.branch(first);
+
+		sm.appendContextEdit(base, null);
+
+		assert.deepEqual((await cut())?.archive, []);
+
+		sm.branch(first);
+
+		sm.appendContextEdit(base, null);
+
+		sm.appendCompaction("Damaged summary.", first, 1000, { ledger: null, hybrid: {}, format: FORMAT }, true);
+
+		assert.deepEqual((await cut())?.archive, []);
+
+		sm.branch(first);
+
+		sm.appendCompaction("Native summary.", first, 1000);
+
+		const sibling = sm.appendMessage(fauxAssistantMessage("The sibling branch remains untested on all platforms."));
+
+		const b = await cut();
+
+		assert.deepEqual(b?.reports.map((r) => r.id), [sibling]);
+
+		assert.deepEqual(b?.archive, []);
+
+		const entry = sm.getLeafEntry();
+
+		assert.ok(entry?.type === "compaction");
+
+		sm.appendContextEdit(sibling, null);
+
+		assert.equal(await read(sm.getBranch(), entry, current), undefined);
+	},
+
+	"file and citation settings change only the requested lists on the active branch": async () => {
+		const ledger = emptyLedger();
+
+		ledger.seq = 4;
+		ledger.nextId = 2;
+
+		ledger.users.push({ id: "u1", text: "Keep this request visible." });
+
+		ledger.items.push({ id: "x1", kind: "done", text: "Ticket #4312 reviewed before release.", seq: 1, src: ["1234abcd", "abcd5678"] });
+
+		ledger.read = Array.from({ length: 40 }, (_, n) => `src/checkout/reviews/suite${n}.ts`);
+
+		const full = render(ledger);
+
+		const seed = (sm: SessionManager) => {
+			const kept = sm.appendMessage({ role: "user", content: text("Remember the tail."), timestamp: Date.now() });
+
+			sm.appendCompaction(full, kept, 1000, { ledger, format: FORMAT, hybrid: {} }, true);
+
+			const active = sm.getLeafId();
+
+			assert.ok(active);
+
+			sm.branch(kept);
+
+			const sibling = { ...ledger, read: ["sibling-only.ts"] };
+
+			sm.appendCompaction(render(sibling), kept, 1000, { ledger: sibling, format: FORMAT, hybrid: {} }, true);
+
+			sm.branch(active);
+		};
+
+		for (const [groupFileLists, compactCitations] of [[undefined, undefined], [true, false], [false, true], [true, true]]) {
+			const d = await make({ settings: { hybridCompaction: { enabled: true, groupFileLists, compactCitations } }, seed });
+
+			try {
+				let sent = "";
+
+				d.faux.setResponses([(context) => (sent = JSON.stringify(context), fauxAssistantMessage("Ready."))]);
+
+				await d.session.prompt("Summarize the recent details.");
+
+				assert.match(sent, /Keep this request visible/);
+
+				assert.match(sent, /Remember the tail/);
+
+				assert.match(sent, /Ticket #4312 reviewed/);
+
+				assert.doesNotMatch(sent, /sibling-only/);
+
+				assert.equal(sent.includes(">src/checkout/reviews/{suite0.ts,suite1.ts,"), !!groupFileLists);
+
+				assert.equal(sent.includes("(1234abcd,abcd5678)"), !!compactCitations);
+
+				assert.equal(sent.includes(JSON.stringify(full).slice(1, -1)), !groupFileLists && !compactCitations);
+
+				assert.equal(d.compactions()[0].summary, full);
+			} finally {
+				d.done();
+			}
+		}
+	},
+
 	"a manual compaction is committed as the hybrid record, with Pi's own boundary and the model's usage": async () => {
 		let pis: AbortSignal | undefined;
 
@@ -115,7 +365,9 @@ const drills = {
 
 		assert.equal(c.summary, r.summary);
 
-		assert.deepEqual(c.details.ledger.items.map((i: any) => `${i.id}:${i.kind}`), ["g1:goal", "x2:done"]);
+		assert.deepEqual(c.details.ledger.items.map((i: any) => `${i.id}:${i.kind}`), ["g1:goal", "x2:done", "a3:note", "a4:note"]);
+
+		assert.equal(c.details.ledger.items[3].text, report(1));
 
 		assert.equal(c.details.ledger.seq, 1);
 
@@ -146,7 +398,7 @@ const drills = {
 
 		assert.equal(d.shown.length, 1);
 
-		assert.match(d.shown[0][1], /^Hybrid compaction 1: \d+ s with faux\/faux \(reasoning medium\)\. 2 of 2 operations applied, 0 notes added\. The record is [\d,]+ characters\. gitleaks blanked what looks like a key \(generic-api-key\); a goal or rule that names it is kept as a decision\.$/);
+		assert.match(d.shown[0][1], /^Hybrid compaction 1: \d+ s with faux\/faux \(reasoning medium\)\. 2 of 2 operations applied, 2 notes added\. The record is [\d,]+ characters\. gitleaks blanked what looks like a key \(generic-api-key\); a goal or rule that names it is kept as a decision\.$/);
 
 		d.done();
 	},
@@ -243,7 +495,7 @@ const drills = {
 
 		const c = d.compactions().at(-1);
 
-		assert.deepEqual(c.details.ledger.items.map((i: any) => [i.id, i.text, !!i.legacy]), [["g1", "Fix each failing step and keep the suite green.", false], ["x2", "Parser written in src/parse.ts", true], ["x3", "The check now compares session.token; the suite passes.", false]]);
+		assert.deepEqual(c.details.ledger.items.map((i: any) => [i.id, i.text, !!i.legacy]), [["g1", "Fix each failing step and keep the suite green.", false], ["x2", "Parser written in src/parse.ts", true], ["x3", "The check now compares session.token; the suite passes.", false], ["a4", plan(2), false], ["a5", report(2), false]]);
 
 		assert.ok(c.summary.includes("#0 marks an item taken over from an earlier summary") && c.details.ledger.read.includes("src/parse.ts"));
 
@@ -298,7 +550,7 @@ const drills = {
 
 		const items = whole.compactions().at(-1).details.ledger.items;
 
-		assert.deepEqual(items.map((i: any) => [i.id, i.seq]), [["g1", 2], ["d2", 2], ["x3", 2]]);
+		assert.deepEqual(items.map((i: any) => [i.id, i.seq]), [["g1", 2], ["d2", 2], ["x3", 2], ["a4", 2], ["a5", 2]]);
 
 		assert.match(items[1].text, /^A change of \[g1\] was allowed: it was rewritten on the user messages it cited \(\w+\)\. The goal read: Ship the importer\.$/);
 
@@ -851,11 +1103,13 @@ const drills = {
 
 		await sleep(350);
 
-		assert.deepEqual(d.shown.map(([l]) => l), ["info", "warning", "warning"]);
+		assert.deepEqual(d.shown.map(([l]) => l), ["info", "warning", "warning", "warning"]);
 
-		assert.match(d.shown[1][1], /^The record is [\d,]+ characters over its budget of 80: what never leaves it \(user messages, goals, constraints, open items, file lists\) takes [\d,]+\.$/);
+		assert.match(d.shown[1][1], /^2 statements of the agent's own/);
 
-		assert.match(d.shown[2][1], /^The context is still above the compaction threshold: about [\d,]+ tokens \([\d,]+ of them kept messages\) against 100\./);
+		assert.match(d.shown[2][1], /^The record is [\d,]+ characters over its budget of 80: what never leaves it \(user messages, goals, constraints, open items, file lists\) takes [\d,]+\.$/);
+
+		assert.match(d.shown[3][1], /^The context is still above the compaction threshold: about [\d,]+ tokens \([\d,]+ of them kept messages\) against 100\./);
 
 		d.done();
 	},

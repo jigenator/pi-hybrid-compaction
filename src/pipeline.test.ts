@@ -11,9 +11,9 @@ import { bootstrap, capUser, emptyLedger, type Ledger } from "./ledger.ts";
 import { applyOps } from "./operations.ts";
 import { seenPaths, fileLists } from "./paths.ts";
 import { compactSpan } from "./pipeline.ts";
-import { pathRoom, render, showPaths } from "./render.ts";
+import { pathRoom, render, requestSummary, showPaths } from "./render.ts";
 import { extractSpan, serializeSpan, type Call, type SpanEntry } from "./span.ts";
-import { statements } from "./statements.ts";
+import { likely, statements } from "./statements.ts";
 
 const user = (id: string, text: string) => ({ id, messages: [{ role: "user", content: [{ type: "text", text }] }] });
 
@@ -1157,6 +1157,43 @@ test("a durable agent statement the record does not hold is appended word for wo
 	expect(later.stats.rejected.length).toBe(2);
 });
 
+test("numeric coverage keeps units of evidence together and accepts digit grouping", () => {
+	const claims = [
+		["36", "136"], ["36", "36.5"], ["36", "-36"], ["36", "36%"], ["36", "#36"],
+		["#4278", "#4279"], ["54/54", "54/55"], ["31,071", "31,070"], ["4.5", "4.6"],
+		["-12", "12"], ["5%", "50%"], ["0.25", "0.025"], ["1,234,567", "1,234,568"],
+		["0", "10"], ["120000", "12000"], ["49", "149"], ["36", "36s"], ["36s", "36ms"], ["36", "36 ms"], ["12.5%", "12.6 %"],
+	];
+
+	for (const [right, wrong] of claims) {
+		const fact = `The verification result was ${right} after validation.`;
+		const same = `Validation reported ${right.replaceAll(",", "").replace(/(s|%)$/, " $1")} for verification.`;
+		const bad = `The verification result was ${wrong} after validation.`;
+
+		expect(likely(fact, [bad])).toEqual([]);
+		expect(likely(fact, [`${bad}\n${same}`])).toEqual([same]);
+	}
+});
+
+test("a high paraphrase score cannot hide a different measurement", async () => {
+	const said = "All 36 histories matched through Tick 100.";
+	const span = [...entries, { id: "a10", messages: [{ role: "assistant", content: [{ type: "text", text: said }] }] }];
+	const optimistic: Judge = async (reqs) => reqs.map(() => ({ finding: 0.1, durable: 0.9, interim: 0.1, held: 0.99 }));
+
+	const run = (text: string) => compactSpan({ entries: span }, { judge: optimistic, reason: reasonWith([
+		{ op: "add", kind: "evidence", status: "passed", text, src: ["a10"] },
+		{ op: "add", kind: "state", text: "Separate helper used option 36.", src: ["t2"] },
+		{ op: "add", kind: "state", text: "Control: allow 36s for Tick 100.", src: ["t2"] },
+	]) }, { cwd: "/w" });
+
+	const missed = await run("30 histories agreed through Tick 100.");
+
+	expect(missed.ledger.items.filter((i) => i.kind === "note")).toMatchObject([{ text: said, src: ["a10"] }]);
+	expect(missed.stats.jevMissing).toBe(0);
+
+	expect((await run("Through Tick 100, 36 histories agreed.")).stats.repaired).toBe(0);
+});
+
 test("the record is fitted before it is checked, so no statement rests on an item about to leave", async () => {
 	const said = "The river test failed because the bank offset was applied twice in src/water.ts.";
 	const report = (id: string, text: string) => ({ id, messages: [{ role: "assistant", content: [{ type: "text", text }] }] });
@@ -1292,6 +1329,37 @@ test("old prose summaries convert once; their file lists stay lists", () => {
 	expect(span.modified).toEqual(["/w/src/b.ts"]);
 });
 
+test("standing decisions outlast ordinary work without becoming user constraints", () => {
+	const rule: Item = { id: "d1", kind: "decision", text: "New tool rule: use the slow runner for visual checks.", src: ["a1"], seq: 1 };
+	const marked: Item = { ...rule, id: "d2", text: "Standing rule: backend changes need independent review." };
+	const done: Item = { id: "x3", kind: "done", text: "Built the old runner. ".repeat(12), src: ["a2"], seq: 19 };
+	const ledger: Ledger = { ...emptyLedger(), seq: 20, nextId: 4, items: [rule, marked, done] };
+	const budget = render(ledger).length - 1;
+
+	expect(fitBudget(ledger, budget)).toEqual(["x3"]);
+	expect(render(ledger).length).toBeLessThanOrEqual(budget);
+	expect(fitBudget(structuredClone(ledger), 0)).toEqual(["d1", "d2"]);
+
+	applyOps(ledger, [{ op: "drop", id: "d1", reason: "The old runner was retired." }], { raw: new Map(), spanUsers: new Set() });
+
+	expect(ledger.items).toEqual([marked]);
+});
+
+test("legacy, unsourced and excess rule text still age normally", () => {
+	const rule: Item = { id: "d1", kind: "decision", text: "Standing rule: " + "review ".repeat(30), src: ["a1"], seq: 1 };
+
+	const ledger: Ledger = { ...emptyLedger(), seq: 21, nextId: 6, items: [
+		rule,
+		{ ...rule, id: "d2", seq: 2, legacy: true, src: [] },
+		{ ...rule, id: "d3", seq: 3, src: [] },
+		{ ...rule, id: "d4", seq: 4 },
+		{ ...rule, id: "x5", seq: 20, kind: "done" },
+	] };
+
+	expect(fitBudget(ledger, 2000, 950)).toEqual(["d1", "d2", "d3", "x5"]);
+	expect(ledger.items.map((i) => i.id)).toEqual(["d4"]);
+});
+
 test("an over-budget record loses its oldest material first, never the current compaction's", () => {
 	const item = (id: string, kind: Kind, seq: number) => ({ id, kind, text: `${id} ${"x".repeat(200)}`, src: [], seq } satisfies Item);
 	const ledger = { ...emptyLedger(), seq: 9 };
@@ -1409,6 +1477,69 @@ test("the files Pi counted are listed with those the span shows", async () => {
 	expect([ledger.modified, ledger.read]).toEqual([["src/water.ts", "src/native.ts", "src/old.ts"], ["docs/plan.md", "docs/old.md"]]);
 });
 
+test("compact source lists affect only citations, not quotes, evidence or the path inventory", () => {
+	const ledger = emptyLedger();
+	const ids = ["abcd1234", "abcd9876", "e02a751b"];
+	const literal = `(${ids.join(", ")})`;
+
+	ledger.users.push({ id: "deadbeef", text: `Keep this exactly: ${literal}` });
+
+	ledger.items.push({ id: "v1", kind: "evidence", seq: 2, status: "failed", text: `Run 2 failed: ${literal}`, src: ids });
+
+	ledger.paths = [{ path: "docs/test.md", seq: 1, n: 2 }];
+	ledger.pathsShown = 1;
+
+	const saved = render(ledger);
+	const request = requestSummary(ledger, saved, { compactCitations: true });
+
+	expect(request).toContain(`[u:deadbeef] Keep this exactly: ${literal}`);
+	expect(request).toContain(`[v1] #2 failed · Run 2 failed: ${literal} (abcd1234,abcd9876,e02a751b)`);
+	expect(request).toEndWith("docs/test.md\n</other-paths>");
+	expect(requestSummary(ledger, saved, {})).toBe(saved);
+	expect(render(ledger)).toBe(saved);
+
+	ids.push("not,one,id");
+
+	const unusual = render(ledger);
+
+	expect(requestSummary(ledger, unusual, { compactCitations: true })).toBe(unusual);
+});
+
+test("file grouping preserves the entire prose, order, categories, boundaries and escaped names", () => {
+	const ledger = emptyLedger();
+
+	ledger.users.push({ id: "u1", text: "Keep these lines:\n<read-files>\nsrc/a.ts\nsrc/b.ts\n</read-files>" });
+
+	ledger.items.push({ id: "v1", kind: "evidence", seq: 1, status: "failed", src: ["s1"], text: "Old HOLD: 36 histories. Check tools/old.sh." });
+
+	const prose = render(ledger);
+
+	expect(requestSummary(ledger, prose, { groupFileLists: true })).toBe(prose);
+
+	ledger.modified = ["/repo/src/bin/a.ts", "/repo/src/bin/b.ts", "/repo/src/c.ts", "a/{b,c}", ">fake/{a,b}", "src/line\n[u:fake]"];
+
+	expect(requestSummary(ledger, render(ledger), { groupFileLists: true })).toBe(render(ledger));
+
+	ledger.read = Array.from({ length: 151 }, (_, n) => `tests/suite${n}.ts`);
+	ledger.paths = ["tools/old.sh", "tools/a.sh", "tools/b.sh", "tools/private.sh"].map((path) => ({ path, seq: 1, n: 2 }));
+	ledger.pathsShown = 2;
+
+	const full = render(ledger);
+	const view = requestSummary(ledger, full, { groupFileLists: true });
+
+	expect(view).toStartWith(prose);
+	expect(view.length).toBeLessThan(full.length);
+	expect(view).toContain("<modified-files>\n>/repo/src/{bin/{a.ts,b.ts},c.ts}\na/{b,c}\n");
+	expect(view).toContain('"\\u003efake/{a,b}"');
+	expect(view).toContain('"src/line\\n[u:fake]"');
+	expect(view).toContain("<read-files>\n>tests/{suite0.ts,suite1.ts,");
+	expect(view).toContain("suite149.ts}\n(1 earlier files not listed)\n</read-files>");
+	expect(view).not.toContain("suite150.ts");
+	expect(view).toEndWith(">tools/{a.sh,b.sh}\n</other-paths>");
+	expect(view).not.toContain("private.sh");
+	expect(render(ledger)).toBe(full);
+});
+
 test("paths the agent used in commands are listed by code, the latest and most used first, and none twice", () => {
 	const call = (command: string, out = "", note?: true) => ({ args: { command }, out, ...(note && { note }) });
 
@@ -1488,7 +1619,7 @@ test("the list of paths takes only room the record leaves: no user message leave
 
 	const lines = Array.from({ length: 8 }, (_, i) => `- Check ${i} of the audit ${"found the module sound and its tests complete ".repeat(4)}`.slice(0, 144) + ".");
 
-	const audit = await compactSpan({ ledger: prev, entries: [user("u1000000", "Is the audit done?"), { id: "b1000000", messages: [{ role: "assistant", content: [{ type: "text", text: lines.join("\n") }] }] }] }, { judge: async (rs) => rs.map((r) => Object.fromEntries(Object.keys(r.questions).map((k) => [k, k === "held" ? 0.3 : k === "interim" ? 0.1 : 0.9]))), reason: reasonWith([{ op: "add", kind: "state", text: "Audit complete.", src: ["b1000000"] }]) }, { cwd: "/w", budgetChars: 13_107 });
+	const audit = await compactSpan({ ledger: prev, entries: [user("u1000000", "Is the audit done?"), { id: "b1000000", messages: [{ role: "assistant", content: [{ type: "text", text: lines.join("\n") }] }] }] }, { judge: async (rs) => rs.map((r) => Object.fromEntries(Object.keys(r.questions).map((k) => [k, k === "held" ? 0.3 : k === "interim" ? 0.1 : 0.9]))), reason: reasonWith([{ op: "add", kind: "state", text: "Audit complete: 0 1 2 3 4 5 6 7.", src: ["b1000000"] }]) }, { cwd: "/w", budgetChars: 13_107 });
 
 	expect([audit.stats.repaired, audit.stats.notesCut, audit.summary.includes("Check 7"), audit.summary.includes("Check 0")]).toEqual([6, 2, true, false]);
 	expect([pathRoom({ ...prev, paths: [] }, 3200), pathRoom({ ...prev, modified: ["src/a.ts"], paths: [{ path: "src/a.ts", n: 1, seq: 1 }] }, 3200)]).toEqual([0, 0]);
@@ -1514,7 +1645,7 @@ test("the list of paths takes only room the record leaves: no user message leave
 	expect([kept.length, kept.some((p) => p.path === "tools/fix.ts")]).toEqual([251, true]);
 	expect(fixedChars({ ...full, paths: files.map((path) => ({ path, n: 1, seq: 1 })), pathsShown: 100 })).toBe(fixedChars(full));
 
-	const mixed = await compactSpan({ ledger: { ...prev, items: [{ ...old, text: "r".repeat(1400) }] }, entries: [...call("t1", "bash", { command: "ls" }, long("ok")), { id: "b1", messages: [{ role: "assistant", content: [{ type: "text", text: lines.join("\n") }] }] }] }, { judge: async (rs) => rs.map((r) => Object.fromEntries(Object.keys(r.questions).map((k) => [k, k === "held" ? (String(r.state.fact).includes("Check 0") ? 0.1 : 0.6) : k === "interim" ? 0.1 : 0.9]))), reason: reasonWith([{ op: "add", kind: "state", text: "Audit complete.", src: ["b1"] }]) }, { cwd: "/w", budgetChars: 5000 });
+	const mixed = await compactSpan({ ledger: { ...prev, items: [{ ...old, text: "r".repeat(1400) }] }, entries: [...call("t1", "bash", { command: "ls" }, long("ok")), { id: "b1", messages: [{ role: "assistant", content: [{ type: "text", text: lines.join("\n") }] }] }] }, { judge: async (rs) => rs.map((r) => Object.fromEntries(Object.keys(r.questions).map((k) => [k, k === "held" ? (String(r.state.fact).includes("Check 0") ? 0.1 : 0.6) : k === "interim" ? 0.1 : 0.9]))), reason: reasonWith([{ op: "add", kind: "state", text: "Audit complete: 0 1 2 3 4 5 6 7.", src: ["b1"] }]) }, { cwd: "/w", budgetChars: 5000 });
 
 	expect([mixed.stats.notesCut > 0, mixed.summary.includes("Check 0"), mixed.summary.includes("Check 1")]).toEqual([true, true, false]);
 	expect(seenPaths("/w", [{ path: "docs/HIDE.ts", n: 2, seq: 1 }, { path: "b/c.ts", n: 2, seq: 1 }], [], 2, (t) => t.replace("HIDE", "-")).map((p) => p.path)).toEqual(["b/c.ts"]);

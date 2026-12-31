@@ -27,7 +27,7 @@ const SYSTEM = `You maintain the working memory of a coding agent. Older history
 const RULES = `Write operations that bring the ledger up to date with the transcript.
 
 Kinds:
-- goal: what the user wants now. constraint: a standing rule or preference of the user's, one that applies to all later work. decision: a choice made, with the reason.
+- goal: what the user wants now. constraint: a standing rule or preference of the user's, one that applies to all later work. decision: a choice made, with the reason. Start a continuing project rule with "Standing rule:"; keep its source clear.
 - rejected: an approach tried or considered and dropped, with the reason. open: work in progress, something the user asked for that is not finished, blockers, unanswered questions, promises made to the user, background jobs still running.
 - done: completed work, with commit or file references. evidence: a test, measurement or failure; needs "status": "passed", "failed" or "unverified".
 - state: facts needed to resume (branch, directory, ports, job ids). next: what to do next.
@@ -308,7 +308,7 @@ async function compact(input: Input, deps: { judge: Judge; reason: Reason }, opt
 
 		heldAsked = asks.length;
 
-		const answers = await deps.judge(asks.map((a) => ({ state: { fact: a.fact, record: parts[a.part] }, questions: { held: HELD } })));
+		const answers = await deps.judge(asks.map((a) => ({ state: { fact: a.fact, record: a.part }, questions: { held: HELD } })));
 
 		jevMissing += judged.missing + answers.filter((a) => a?.held === undefined).length;
 

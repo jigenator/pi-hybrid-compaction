@@ -9,7 +9,9 @@ import { JEV_MODEL, type JevClient, type JevJudge, jevJudge } from "./judge.ts";
 import { compactSpan, DEFAULTS, MIN_TARGET } from "./pipeline.ts";
 import { FORMAT, readLedger } from "./record.ts";
 import { scrubbed, scrubKeys } from "./redaction.ts";
-import { HEADER, plainPath, render } from "./render.ts";
+import { HEADER, plainPath, render, requestSummary } from "./render.ts";
+import { history } from "./retrieval/history.ts";
+import { retrieve } from "./retrieval/view.ts";
 
 const BUDGET_SHARE = 0.2;
 
@@ -88,7 +90,7 @@ export function install(pi: ExtensionAPI, deps: { client?: JevClient; gitleaks?:
 		const raw = "hybridCompaction" in settings ? settings.hybridCompaction : undefined;
 		const c = isObject(raw) ? raw : {};
 
-		return { enabled: "enabled" in c && c.enabled === true, model: "model" in c && isText(c.model) && c.model ? c.model : undefined, reasoning: "reasoning" in c && isText(c.reasoning) ? c.reasoning : "medium" };
+		return { enabled: "enabled" in c && c.enabled === true, automaticRetrieval: "automaticRetrieval" in c && c.automaticRetrieval === true, groupFileLists: "groupFileLists" in c && c.groupFileLists === true, compactCitations: "compactCitations" in c && c.compactCitations === true, model: "model" in c && isText(c.model) && c.model ? c.model : undefined, reasoning: "reasoning" in c && isText(c.reasoning) ? c.reasoning : "medium" };
 	};
 
 	type JudgeRef = { judge?: JevJudge };
@@ -356,6 +358,9 @@ export function install(pi: ExtensionAPI, deps: { client?: JevClient; gitleaks?:
 
 			return [
 				`Hybrid compaction is on. Each compaction sends excerpts of this session to ${backendHost(backend)} (Jev) and the reduced transcript to ${model}.`
+				+ (cfg.automaticRetrieval ? "\nExperimental: the session model sees selected records and locally scanned earlier excerpts. The full record stays saved." : "")
+				+ (cfg.groupFileLists && !cfg.automaticRetrieval ? "\nExperimental: the model sees file lists grouped by directory when shorter. Saved records stay unchanged." : "")
+				+ (cfg.compactCitations ? "\nExperimental: spaces between source IDs are omitted in model requests only." : "")
 				+ (auth.level === "error" ? `\nJev cannot answer as things stand (${auth.text}); a compaction will stop with that error.` : "")
 				+ (stopped ? `\nAutomatic compaction is off after ${failures} failures in a row, the last: ${stopped}. It is tried again every ${every}. ${EXITS}` : failures ? `\nThe last ${failures === 1 ? "compaction" : `${failures} compactions`} failed; the next automatic one tries again. ${EXITS}` : "")
 				+ (lastReport ? `\nLast: ${lastReport}` : ""),
@@ -365,6 +370,44 @@ export function install(pi: ExtensionAPI, deps: { client?: JevClient; gitleaks?:
 			return [`Hybrid compaction cannot run: ${e instanceof Error ? e.message : e}`, "warning"];
 		}
 	};
+
+	const previous = history(deps.gitleaks);
+
+	pi.on("context_with_system", async ({ messages }, ctx) => {
+		const message = messages.find((m) => m.role === "compactionSummary");
+
+		if (!message || !ctx.hasUI || !ctx.model) return;
+
+		const cfg = config();
+
+		if (!cfg.enabled || !(cfg.automaticRetrieval || cfg.groupFileLists || cfg.compactCitations) || !pick(ctx, cfg.model) || standsDown(ctx, cfg.model)) return;
+
+		const branch = ctx.sessionManager.getBranch();
+		const entry = branch.findLast((e) => e.type === "compaction");
+		const details = entry?.details;
+
+		if (entry?.fromHook !== true || entry.summary !== message.summary || !isObject(details) || !("hybrid" in details) || details.hybrid == null || !("ledger" in details)) return;
+
+		try {
+			const ledger = readLedger(details, entry.summary);
+			let summary: string;
+
+			if (cfg.automaticRetrieval) {
+				const user = messages.slice(messages.indexOf(message) + 1).findLast((m) => m.role === "user");
+				const query = isText(user?.content) ? user.content : user?.content.flatMap((b) => b.type === "text" ? [b.text] : []).join("\n") ?? "";
+
+				const data = await previous(branch, entry, ledger, ctx.signal);
+
+				if (!data || ctx.signal?.aborted || ctx.sessionManager.getLeafId() !== branch.at(-1)?.id) return;
+
+				summary = retrieve(ledger, message.summary, query, data, cfg.compactCitations);
+			} else summary = requestSummary(ledger, message.summary, cfg);
+
+			if (summary !== message.summary) return { messages: messages.map((m) => m === message ? { ...message, summary } : m) };
+		} catch {
+			if (!ctx.signal?.aborted) ctx.ui.notify("Earlier evidence could not be checked. Leaving the full saved record unchanged.", "warning");
+		}
+	});
 
 	pi.on("session_start", (_event, ctx) => {
 		if (ctx.hasUI && config().enabled) ctx.ui.notify(...describe(ctx));
